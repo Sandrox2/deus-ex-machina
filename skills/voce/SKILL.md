@@ -32,6 +32,10 @@ Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (me
 7. «Ciao», «pronto», «mi senti?» e i saluti ripetuti sono prove audio. Rispondi ogni volta con `voce_rispondi("Sì, ti sento.")` e resta in ascolto. Termina il giro solo se richiesto esplicitamente, per esempio «chiudi la voce» o «basta, abbiamo finito».
 8. **Mai chiudere il turno con una risposta in chat mentre la voce è accesa**: dopo ogni lavoro, anche una modifica al codice della voce, si torna ad ascoltare. Se serve un comando che solo l'utente può dare (`/mcp`, `/fast`) lo si dice a voce e si continua ad ascoltare. Una modifica solo alla pagina vale ricaricandola (Cmd+R), senza riavviare l'MCP. Se la pagina non suona, avviso con `say -v Alice` sul Mac, non in chat.
 
+## La voce si sposta tra le sessioni
+
+La voce vive in una sessione di Claude alla volta, ma non è legata a quella in cui è nata. `voce_apri` in qualsiasi sessione, anche a metà di un lavoro, la prende da quella che la tiene: non serve una sessione nuova. Nella sessione che la perde `voce_ascolta` e `voce_rispondi` rispondono «La voce è passata a un'altra sessione»: lì il giro a voce è finito e il lavoro continua in chat, senza richiamarli. «Chiudi la voce» si fa con `voce_chiudi`, che la libera subito.
+
 ## Occhi: la scena arriva con la frase
 
 Ogni frase arriva con una riga `[Scena mentre parlava: …]`: app davanti, finestra, scheda di Safari, elemento a fuoco, testo selezionato, altre finestre visibili. È raccolta nel momento in cui l'utente parla.
