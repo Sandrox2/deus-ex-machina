@@ -12,9 +12,9 @@ Deus ex Machina connects a live microphone, a streaming voice and control of Mac
 
 Open **Voce.app** to launch Claude Code in a Terminal tab and start native audio. The transcript window can stay closed. The menu shows the installed Git commit.
 
-<img src="docs/capsule.png" alt="Voce listening, speaking and paused" width="306">
+<img src="docs/capsule.png" alt="Voce waiting, listening with a live caption, speaking, paused during a call and switched off" width="420">
 
-Press **Control + Option + Space** to start or pause listening from any app. The capsule shows your microphone level, switches to purple when Claude speaks, and stays gray when paused. Click the speech bubble for the conversation. The macOS app and Safari share the same local voice service.
+The switch in the capsule turns Voce and Mani on and off together: off means no listening, no speech and no action on your Mac. **Control + Option + Space** flips it from any app. The capsule shows your live microphone level and what it understood as you speak, turns purple when Claude speaks, and pauses by itself while another app is using the microphone for a call. Click the speech bubble for the conversation. The macOS app and Safari share the same local voice service.
 
 [Build Voce.app](docs/MAC.md) · [See the latest changes](CHANGELOG.md)
 

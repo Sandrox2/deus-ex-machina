@@ -59,6 +59,45 @@ enum Trace {
     }
 }
 
+enum MicrophoneUse {
+    // Speech services of macOS keep the microphone open without being a call.
+    static let ignored = ["com.apple.corespeech", "com.apple.assistant", "com.apple.siri",
+                          "com.apple.SpeechRecognitionCore", "com.apple.speech"]
+
+    private static func read<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: inout T) -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<T>.size)
+        return withUnsafeMutablePointer(to: &value) {
+            AudioObjectGetPropertyData(object, &address, 0, nil, &size, UnsafeMutableRawPointer($0)) == noErr
+        }
+    }
+
+    // Other processes capturing audio now, as (pid, bundle identifier). Needs macOS 14: empty before.
+    static func others() -> [(pid: pid_t, bundle: String)] {
+        guard #available(macOS 14.0, *) else { return [] }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return [] }
+        var found = [(pid: pid_t, bundle: String)]()
+        for object in objects.prefix(Int(size) / MemoryLayout<AudioObjectID>.size) {
+            var running: UInt32 = 0
+            var pid: pid_t = 0
+            guard read(object, kAudioProcessPropertyIsRunningInput, &running), running != 0,
+                  read(object, kAudioProcessPropertyPID, &pid), pid != getpid() else { continue }
+            var name: Unmanaged<CFString>?
+            let bundle = read(object, kAudioProcessPropertyBundleID, &name) ? (name?.takeRetainedValue() as String? ?? "") : ""
+            if !ignored.contains(where: { bundle.hasPrefix($0) }) { found.append((pid, bundle)) }
+        }
+        return found
+    }
+}
+
 @MainActor final class Audio {
     private(set) var engine = AVAudioEngine()
     private(set) var player = AVAudioPlayerNode()

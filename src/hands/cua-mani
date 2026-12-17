@@ -1,12 +1,16 @@
 #!/bin/sh
 # Mani di Claude Code: Cua Driver, demone «bounded» con il manifest in ~/.cua-driver/manifest-mani.yaml.
-#   cua-mani mcp    avvia il demone se serve e fa da server MCP (lo lancia Claude Code)
-#   cua-mani on     avvia solo il demone          cua-mani off   lo ferma
+#   cua-mani mcp    avvia il demone se serve e fa da server MCP (lo lancia Claude Code): passa da mani_mcp.py,
+#                   che rifiuta i comandi quando Voce è spenta e riparte da solo se il demone si ferma
+#   cua-mani on     avvia il demone e toglie il blocco dell'interruttore      cua-mani off   ferma il demone
+#   cua-mani demone avvia solo il demone, senza toccare l'interruttore (lo usa mani_mcp.py)
 #   cua-mani stato  dice se è acceso
+# L'interruttore di Voce non ferma il demone: crea o toglie ~/.cua-driver/mani.off.
 CUA=/Applications/CuaDriver.app/Contents/MacOS/cua-driver
 SOCK="$HOME/.cua-driver/mani.sock"
 PID="$HOME/.cua-driver/mani.pid"
 MAN="$HOME/.cua-driver/manifest-mani.yaml"
+BLOCCO="$HOME/.cua-driver/mani.off"
 acceso() { "$CUA" status --socket "$SOCK" >/dev/null 2>&1; }
 accendi() {
   acceso && return 0
@@ -17,9 +21,10 @@ accendi() {
   echo "Il demone delle mani non parte: vedi ~/.cua-driver/mani.log" >&2; return 1
 }
 case "$1" in
-  mcp)   accendi && exec "$CUA" mcp --socket "$SOCK" ;;
-  on)    accendi && echo "mani accese" ;;
+  mcp)   accendi && exec /usr/bin/python3 "$(dirname "$0")/mani_mcp.py" ;;
+  on)    rm -f "$BLOCCO"; accendi && echo "mani accese" ;;
+  demone) accendi ;;
   off)   "$CUA" stop --socket "$SOCK" 2>/dev/null; echo "mani spente" ;;
-  stato) acceso && echo "accese" || echo "spente" ;;
-  *)     echo "uso: cua-mani mcp|on|off|stato" ;;
+  stato) if [ -e "$BLOCCO" ]; then echo "spente dall'interruttore di Voce"; elif acceso; then echo "accese"; else echo "spente"; fi ;;
+  *)     echo "uso: cua-mani mcp|on|off|demone|stato" ;;
 esac

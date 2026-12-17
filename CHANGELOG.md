@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.4.0 · 17 December 2026
+
+- One switch, always in the capsule: it turns Voce and Mani on and off together. Off stops listening and speech and makes Mani refuse every action on the Mac, at once and without disconnecting any Claude session. Control + Option + Space and the menu flip the same switch.
+- See that Voce hears you. The bars follow the real microphone signal whenever it is open, and the words it understood appear in the capsule while you speak. A dead input shows as **Non ti sento** instead of looking like patient listening.
+- Stay out of calls. When another app captures the microphone Voce pauses and resumes when the call ends. *Ascolta comunque* in the menu overrides it for that call.
+- Keep Mani connected. A bridge in front of the driver restarts the daemon on the next request after a stop or the 24-hour limit, instead of leaving every session disconnected. Sessions opened before this version need one `/mcp` reconnect.
+
 ## 0.3.5 · 17 December 2026
 
 - Follow the Mac's audio devices like a call app. Connect or remove AirPods, or pick another microphone or speaker, and Voce moves to the new default within about a second without a click.
