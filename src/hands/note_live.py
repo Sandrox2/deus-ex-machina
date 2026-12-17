@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import sys as _sys
 from pathlib import Path as _P
 _SRC = _P(__file__).resolve().parent.parent
-for _d in (_SRC, *(_SRC / _c for _c in ("orecchie", "voce", "smistatore", "mani"))):
+for _d in (_SRC, *(_SRC / _c for _c in ("ears", "voice", "router", "hands"))):
     if str(_d) not in _sys.path:
         _sys.path.insert(0, str(_d))
 import config

@@ -6,13 +6,13 @@ hooks:
     - matcher: "^(Bash|mcp__mani__(bring_to_front|launch_app|click|double_click|right_click|scroll|drag|move_cursor|type_text|set_value|press_key|hotkey|invoke_menu|run_steps))$"
       hooks:
         - type: command
-          command: 'python3 "$HOME/voce-mac/src/mani/voce_focus.py"'
+          command: 'python3 "$HOME/voce-mac/src/hands/voce_focus.py"'
           timeout: 5
   PostToolUse:
     - matcher: "^mcp__mani__launch_app$"
       hooks:
         - type: command
-          command: 'python3 "$HOME/voce-mac/src/mani/voce_focus.py"'
+          command: 'python3 "$HOME/voce-mac/src/hands/voce_focus.py"'
           timeout: 5
 description: Conversazione a voce con l'utente attraverso l'MCP «voce» (Parakeet trascrive in locale sul Mac, la voce che l'utente sente dice parola per parola le risposte di Claude, il cervello è questa sessione di Claude Code). Regole del giro, dei tempi e di come si parla. Usare SEMPRE quando l'utente dice "parliamo a voce", "modalità voce", "voce", "apri la voce", "parliamoci", "conversazione a voce", o quando una frase arriva da voce_ascolta / voce_rispondi. NON per la sola lettura ad alta voce delle risposte in chat.
 ---
@@ -100,4 +100,4 @@ Quello che Claude dice passa da ElevenLabs (quello che dice l'utente resta sul M
 
 1. **Scheda della voce chiusa o sovrascritta per sbaglio**: la si riapre da soli con `voce_apri`, poi con mani si preme **Parla** nella pagina e **Consenti** nella richiesta del microfono di Safari, si verifica «Collegato» e si torna ad ascoltare. L'utente non deve fare niente. Prima di digitare un indirizzo in Safari si controlla che la scheda attiva non sia quella della voce.
 2. La pagina non si apre o non sente: «Parakeet non è acceso» si risolve con `voce_apri` (lo avvia) o a mano `nohup uv run --script voce_stt.py &` nella cartella della voce; se la pagina non suona, avviso con `say -v Alice`. Si dice in chat solo se la voce non si riesce a riaprire.
-3. Tecnica dell'MCP e codice: `src/voce/voce_mcp.py` e `src/voce/voce_mcp.html` (vedi README e `docs/ARCHITETTURA.md`).
+3. Tecnica dell'MCP e codice: `src/voice/voce_mcp.py` e `src/voice/voce_mcp.html` (vedi README e `docs/ARCHITECTURE.md`).

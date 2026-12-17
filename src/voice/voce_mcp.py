@@ -97,7 +97,7 @@ def sintesi(testo: str) -> bytes:
 from mcp.server.fastmcp import FastMCP
 
 CARTELLA = Path(__file__).parent  # capitolo «voce»: qui sta la pagina HTML
-ORECCHIE = CARTELLA.parent / "orecchie"  # capitolo «orecchie»: voce_stt.py
+ORECCHIE = CARTELLA.parent / "ears"  # chapter «ears»: voce_stt.py
 PORTA = 8770
 MODELLO = "gemini-live-1"  # accetta testo a metà conversazione: serve per dire le risposte di Claude
 
