@@ -44,6 +44,22 @@ def installed():
     return json.loads(config.read_text()).get("mcpServers", {})
 
 
+def transcription_issues(cfg):
+    """Cloud transcription needs its key; local transcription needs Apple Silicon. Key values are never read out."""
+    sys.path.insert(0, str(ROOT / "src"))
+    sys.path.insert(0, str(ROOT / "src/ears"))
+    import cloud
+    try:
+        service = cloud.servizio(cfg)
+    except ValueError as ex:
+        yield str(ex)
+        return
+    if service and not cloud.config.chiave(service["chiave"], obbligatoria=False):
+        yield f"Transcription «{service['nome']}» needs {service['chiave']} in {cloud.config.FILE_ENV}"
+    if (not service or cfg.get("parakeet_di_riserva")) and platform.machine() != "arm64":
+        yield "Parakeet runs only on Apple Silicon: set «trascrizione» to a cloud service."
+
+
 def issues(require_installed=False):
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         yield "Use a native Apple Silicon macOS shell."
@@ -64,6 +80,8 @@ def issues(require_installed=False):
                 raise ValueError()
         except ValueError:
             yield "Invalid config/config.json"
+        else:
+            yield from transcription_issues(cfg)
     existing = installed()
     for name, cmd in servers().items():
         target = SKILLS / name

@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+- Transcribe in the cloud if you prefer. `trascrizione` in `config/config.json` chooses Parakeet on the Mac (the default, unchanged), ElevenLabs Scribe, OpenAI or Groq, or any OpenAI-compatible service. With a cloud service neither MLX nor the Parakeet model is downloaded, and the `parole` list reaches the service as vocabulary. On short Italian phrases ElevenLabs made fewer mistakes than local transcription at about the same speed. Finished phrases go to the service, partial ones never. If the service does not answer, Parakeet takes over when `parakeet_di_riserva` keeps it loaded.
+- Stop the second reading from spoiling a phrase Parakeet had right: a single letter or an English word from Whisper no longer replaces it (*“No”* had become “e”, *“Vai”* “Bye”).
+
 ## 0.5.1 · 17 December 2026
 
 - Move voice from port 8770 to 18770. 8770 is Apple's registered photo-sharing port: `sharingd`, the macOS daemon behind AirDrop and Sharing, started listening on it in the middle of a working day and `voce_apri` could no longer open voice in any session. The app, the speech service, the router and the Safari page all use the new port, and the error now says how to see which program holds it. Claude sessions opened before this version need one `/mcp` reconnect.

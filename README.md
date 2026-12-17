@@ -111,7 +111,7 @@ Start a new Claude Code session, type **“Parliamo a voce”**, then speak in V
 
 Each person installs their own copy on their Mac, signs in to their own Claude Code account and chooses their own voice, sites, Notion pages and permitted apps. The repository is public: keep credentials, recordings, logs and personal workspace files out of it.
 
-Microphone audio is transcribed locally. Jev can receive partial or final text and the frontmost app name. Claude receives requests that need its help. External speech providers receive answers for synthesis. The [privacy notes](docs/SETUP.md#privacy-and-permissions) explain what stays on disk and which settings to review.
+By default microphone audio is transcribed locally. With cloud transcription each finished phrase goes to the service you choose. Jev can receive partial or final text and the frontmost app name. Claude receives requests that need its help. External speech providers receive answers for synthesis. The [privacy notes](docs/SETUP.md#privacy-and-permissions) explain what stays on disk and which settings to review.
 
 ## Repository map
 

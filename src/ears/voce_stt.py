@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["parakeet-mlx", "numpy"]
+# dependencies = ["parakeet-mlx; sys_platform == 'darwin' and platform_machine == 'arm64'", "numpy"]
 # ///
 """Orecchie locali della voce: Parakeet TDT 0.6b v3 (MLX) sul Mac, al posto di Gemini.
 
@@ -18,6 +18,7 @@ for _d in (_SRC, *(_SRC / _c for _c in ("ears", "voice", "router", "hands"))):
         _sys.path.insert(0, str(_d))
 import atexit, io, json, uuid, queue, re, shutil, signal, subprocess, tempfile, threading, time, urllib.request, wave
 import config
+import cloud
 import lettura
 import note_live
 import mac_veloce
@@ -25,9 +26,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
-import mlx.core as mx
-from parakeet_mlx import from_pretrained
-from parakeet_mlx.audio import get_logmel
 
 from revision import revision
 
@@ -44,8 +42,18 @@ WHISPER = Path(config.CONFIG["whisper_modello"]).expanduser()
 WHISPER_SERVER = shutil.which("whisper-server") or "/opt/homebrew/bin/whisper-server"
 WHISPER_CLI = shutil.which("whisper-cli") or "/opt/homebrew/bin/whisper-cli"
 PORTA_WHISPER = 8772
-# Nomi propri e sigle che l'utente dice spesso (config.json, chiave «parole»): Whisper li scrive giusti.
-PAROLE = ", ".join(str(p) for p in config.CONFIG.get("parole") or [])[:300]
+# Nomi propri e sigle che l'utente dice spesso (config.json, chiave «parole»). Il servizio cloud le riceve tutte.
+# A Whisper solo le prime quattro: misurato il 17/12/2026, un suggerimento più lungo fa scrivere «Ciao» per «No».
+PAROLE = [str(p) for p in config.CONFIG.get("parole") or []]
+PROMPT_WHISPER = ", ".join(PAROLE[:4])
+# Trascrizione nel cloud (config «trascrizione»): None = Parakeet. Parakeet resta acceso accanto al cloud solo con
+# «parakeet_di_riserva»: scrive le parole in diretta nella capsula e trascrive se il servizio non risponde.
+try:
+    SERVIZIO = cloud.servizio()
+    ERRORE_CONFIG = ""
+except ValueError as _ex:
+    SERVIZIO, ERRORE_CONFIG = None, str(_ex)
+LOCALE = SERVIZIO is None or bool(config.CONFIG.get("parakeet_di_riserva"))
 
 
 def _wav(audio) -> bytes:
@@ -78,7 +86,8 @@ def avvia_whisper():
 def whisper_servizio(audio) -> "str | None":
     """None se il servizio non c'è: decide chi chiama se ripiegare."""
     confine = uuid.uuid4().hex
-    campi = {"response_format": "json", "temperature": "0.0", "language": "it", **({"prompt": PAROLE} if PAROLE else {})}
+    campi = {"response_format": "json", "temperature": "0.0", "language": "it",
+             **({"prompt": PROMPT_WHISPER} if PROMPT_WHISPER else {})}
     corpo = b"".join(f'--{confine}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
                      for k, v in campi.items())
     corpo += (f'--{confine}\r\nContent-Disposition: form-data; name="file"; filename="frase.wav"\r\n'
@@ -104,6 +113,37 @@ def whisper_comando(audio) -> "str | None":
         return None
 
 
+def rifinisci(testo):
+    if lettura.riempitivo(testo):
+        registra("riempitivo")
+        return ""
+    return re.sub(r"\b(?:v[uìi]?\s*p[iì]?\s*(?:enne|enna|n))\b", "VPN", testo, flags=re.I)
+
+
+def pronto() -> bool:
+    if SERVIZIO is None:
+        return modello is not None
+    return bool(config.chiave(SERVIZIO["chiave"], obbligatoria=False))
+
+
+def trascrivi_frase(audio, fine: bool) -> str:
+    """Frase finita: cloud se scelto, Parakeet se il cloud non risponde. Parziali: solo Parakeet, mai il cloud."""
+    if SERVIZIO is not None and fine:
+        t = time.time()
+        try:
+            testo = cloud.trascrivi(SERVIZIO, _wav(audio), PAROLE)
+            registra("stt_cloud", f"{time.time() - t:.2f}s {SERVIZIO['nome']}")
+            return rifinisci(testo)
+        except cloud.Errore as ex:
+            registra("stt_cloud_ko", f"{SERVIZIO['nome']}: {ex}")
+            if modello is None:
+                return ""
+    if modello is None:
+        return ""
+    testo = trascrivi(audio)
+    return riascolta(audio, testo) if fine else testo
+
+
 def riascolta(audio, testo):
     """Seconda lettura in italiano per le frasi corte o sospette. Mai trasformare un falso amico in un comando a mano."""
     if lettura.riempitivo(testo):
@@ -119,8 +159,8 @@ def riascolta(audio, testo):
         scelta = lettura.scegli(testo, italiano)
         if scelta != testo:
             registra("seconda_lettura_it", f"{time.time() - t:.2f}s «{testo}» → «{scelta}»")
-            testo = "" if lettura.riempitivo(scelta) else scelta
-    return re.sub(r"\b(?:v[uìi]?\s*p[iì]?\s*(?:enne|enna|n))\b", "VPN", testo, flags=re.I)
+            testo = scelta
+    return rifinisci(testo)
 
 
 def fatta(testo: str, esito: dict):
@@ -177,8 +217,10 @@ class Gestore(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/stato":
-            self._json({"pronto": modello is not None, "note_live": True,
-                        "errore": errore_caricamento, "revision": SOURCE_REVISION})
+            self._json({"pronto": pronto(), "note_live": True, "revision": SOURCE_REVISION,
+                        "trascrizione": SERVIZIO["nome"] if SERVIZIO else "locale",
+                        "errore": bool(ERRORE_CONFIG) or (errore_caricamento and SERVIZIO is None)
+                                  or (SERVIZIO is not None and not pronto())})
         else:
             self.send_error(404)
 
@@ -223,13 +265,11 @@ class Gestore(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         audio = np.frombuffer(self.rfile.read(n), dtype=np.float32)
-        if modello is None or len(audio) < 16000 * 0.25:
+        if not pronto() or len(audio) < 16000 * 0.25:
             self._json({"testo": ""})
             return
         t = time.time()
-        testo = trascrivi(audio)
-        if not live or live[2] == "fine":
-            testo = riascolta(audio, testo)
+        testo = trascrivi_frase(audio, not live or live[2] == "fine")
         if live:
             fine = live[2] == "fine"
             esito = note_live.aggiorna(live[1], testo, fine)
@@ -289,7 +329,11 @@ def lavoratore():
 
 
 def carica():
-    global modello
+    global modello, mx, get_logmel
+    # Solo qui: chi trascrive nel cloud non scarica né il modello né MLX (che esiste solo su Apple Silicon).
+    import mlx.core as mx
+    from parakeet_mlx import from_pretrained
+    from parakeet_mlx.audio import get_logmel
     t = time.time()
     m = from_pretrained("mlx-community/parakeet-tdt-0.6b-v3")
     silenzio = np.zeros(16000, dtype=np.float32)
@@ -302,6 +346,10 @@ def carica():
 if __name__ == "__main__":
     lavori = queue.Queue()
     signal.signal(signal.SIGTERM, lambda *a: _sys.exit(0))  # chiude anche Whisper, avviato da qui
-    threading.Thread(target=lavoratore, daemon=True).start()
-    threading.Thread(target=avvia_whisper, daemon=True).start()
+    if ERRORE_CONFIG:
+        registra("trascrizione_ko", ERRORE_CONFIG)
+    if LOCALE:
+        threading.Thread(target=lavoratore, daemon=True).start()
+    if SERVIZIO is None:  # col cloud la lingua è già fissata: la seconda lettura non serve
+        threading.Thread(target=avvia_whisper, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", PORTA), Gestore).serve_forever()

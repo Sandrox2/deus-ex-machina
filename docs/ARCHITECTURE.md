@@ -10,7 +10,7 @@ microphone (Safari page on 127.0.0.1:18770)
    v
 Parakeet on MLX (ears/voce_stt.py, 127.0.0.1:8771)
    |  partial transcripts -> /live/<id>/parziale   (router starts deciding early)
-   |  full phrase           -> /live/<id>/fine       (+ Whisper in Italian for short or suspicious phrases)
+   |  full phrase           -> /live/<id>/fine       (+ Whisper in Italian for short or suspicious phrases; or a cloud service, see SETUP)
    v
 fixed rules (hands/note_live.py): apps, sites, tabs, music, volume, dictation into Notes
    |  handled? yes -> run on the Mac, Claude never sees it

@@ -39,6 +39,10 @@ class Reading(unittest.TestCase):
         self.assertEqual(l.scegli("Login.", "Grazie."), "Login.")
         self.assertEqual(l.scegli("Entra con speed", "Sottotitoli a cura di QTSS"), "Entra con speed")
         self.assertEqual(l.scegli("Grazie", "Grazie."), "Grazie.")
+        # Seen with padded audio on 17/12: Whisper made a correct Parakeet reading worse.
+        self.assertEqual(l.scegli("No", "e"), "No")
+        self.assertEqual(l.scegli("Vai.", "Bye."), "Vai.")
+        self.assertEqual(l.scegli("C", "C."), "C.")
 
     def test_fillers(self):
         for text in ("Mm mm.", "Ehm", "Um, uh", "Hmm."):
