@@ -7,7 +7,7 @@ Use one installation per person on an Apple Silicon Mac. The microphone page and
 - Install [Claude Code](https://claude.com/claude-code) and sign in. Check that `claude --version` works.
 - Install [uv](https://docs.astral.sh/uv/) and Python 3.11 or later. Run `uv --version` and `python3 --version`.
 - Install Cua Driver in `/Applications/CuaDriver.app`. The development Mac uses 0.73.7. Review its Accessibility and Screen Recording permissions in macOS System Settings.
-- Use Safari for the microphone. The first run downloads Python dependencies and the Parakeet model. The microphone page loads pinned VAD and ONNX libraries from jsDelivr.
+- Use [Voce.app](MAC.md) or Safari for the microphone. The first run downloads Python dependencies and the Parakeet model. The microphone page loads pinned VAD and ONNX libraries from jsDelivr.
 - For the default experience, use your own TypeSafe key for Jev and ElevenLabs key for speech. Without Jev, unrecognized commands fall back to Claude. The Mac can speak when cloud voices are unavailable. Gemini is optional.
 
 ## 2. Create and review local settings
@@ -62,10 +62,10 @@ python3 scripts/check_mcp.py
 The check requests MCP initialization and tool discovery. It never clicks, types or opens the microphone. Look for `voce_apri`, `voce_ascolta`, `voce_rispondi` and the Mani tools `list_windows`, `get_window_state` and `run_steps`.
 
 1. In Claude Code, type *“Parliamo a voce”*.
-2. In Safari, click **Parla** and allow microphone access. If Parakeet is still loading, wait for the first download and try again.
+2. In Voce.app, click the capsule microphone. In Safari, click **Parla** and allow microphone access. If Parakeet is still loading, wait for the first download and try again.
 3. Say *“Apri Safari”*. The app should come forward without a spoken receipt.
 4. Ask *“Che cosa puoi fare?”*. During playback, say *“Aspetta”*. The audio should stop. A Mac action already in progress may still finish.
-5. Press **Chiudi** on the microphone page to stop listening. Exit Claude Code when done. To stop the Mani daemon, run `src/hands/cua-mani off`.
+5. Use the capsule microphone or press **Chiudi** on the microphone page to stop listening. Exit Claude Code when done. To stop the Mani daemon, run `src/hands/cua-mani off`.
 
 ## Privacy and permissions
 

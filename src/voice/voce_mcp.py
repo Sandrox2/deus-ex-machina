@@ -345,13 +345,28 @@ def avvia_orecchie():
     registra("stt_avviato")
 
 
+def apri_interfaccia():
+    """Use the installed Voce app if available. Only one client should consume replies."""
+    import plistlib
+    app = Path.home() / "Applications/Voce.app"
+    try:
+        info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+        if (info.get("CFBundleIdentifier") == "com.lemons.voce"
+                and int(info.get("CFBundleVersion", 0)) >= 2
+                and subprocess.run(["/usr/bin/open", "-g", str(app)], timeout=5).returncode == 0):
+            return "Voce.app disponibile. Se è in pausa, attiva il microfono dalla capsula o con Ctrl+Opzione+Spazio."
+    except (OSError, ValueError, TypeError, plistlib.InvalidFileException, subprocess.TimeoutExpired):
+        pass
+    subprocess.run(["/usr/bin/open", "-a", "Safari", f"http://127.0.0.1:{PORTA}"], check=True)
+    return "Pagina aperta in Safari. Premi Parla."
+
+
 @mcp.tool()
 async def voce_apri() -> str:
-    """Apre la pagina della voce in Safari (Parakeet trascrive in locale, ElevenLabs dice le risposte). L'utente preme Parla."""
+    """Avvia Parakeet e apre Voce.app se installata, altrimenti Safari. Il microfono si attiva su richiesta."""
     avvia_orecchie()
     avvia_pagina()
-    subprocess.run(["open", "-a", "Safari", f"http://127.0.0.1:{PORTA}"], check=False)
-    return f"Pagina aperta su http://127.0.0.1:{PORTA}. Ora chiama voce_ascolta."
+    return await asyncio.to_thread(apri_interfaccia) + " Ora chiama voce_ascolta."
 
 
 NESSUNA = "Nessuna frase in questo intervallo. Chiama voce_ascolta per continuare ad ascoltare."

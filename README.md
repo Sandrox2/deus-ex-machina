@@ -8,6 +8,14 @@ Deus ex Machina connects a live microphone, a streaming voice and control of Mac
 
 [Set up your Mac](docs/SETUP.md) · [Explore the architecture](docs/ARCHITECTURE.md) · [Measure latency](docs/ARCHITECTURE.md#measuring-latency)
 
+## Voce for macOS
+
+<img src="docs/capsule.png" alt="Voce listening, speaking and paused" width="306">
+
+Press **Control + Option + Space** to start or pause listening from any app. The capsule shows your microphone level, switches to purple when Claude speaks, and stays gray when paused. Click the speech bubble for the conversation. The macOS app and Safari share the same local voice service.
+
+[Build Voce.app](docs/MAC.md) · [See the latest changes](CHANGELOG.md)
+
 ## What we built
 
 The first version had **2,148 lines of runtime code, two MCP servers, two skills and four components**.
@@ -91,7 +99,7 @@ python3 scripts/setup.py --check
 python3 scripts/setup.py --install
 ```
 
-Start a new Claude Code session, type **“Parliamo a voce”**, then press **Parla** in Safari and allow microphone access. Try *“Apri Safari”* followed by *“Che cosa puoi fare?”*
+Start a new Claude Code session, type **“Parliamo a voce”**, then enable the microphone in Voce.app or press **Parla** in Safari. Allow microphone access. Try *“Apri Safari”* followed by *“Che cosa puoi fare?”*
 
 ### Sharing with a team
 
@@ -109,6 +117,7 @@ deus-ex-machina/
 │   ├── router/     # Rules, early decisions and fallback
 │   ├── hands/      # Mani launcher, window checks and Mac actions
 │   └── config.py   # Per-user settings
+├── macos/Voce/     # Native controls and WebKit client
 ├── skills/
 │   ├── mani/       # How Claude operates the Mac
 │   └── voce/       # How Claude conducts a conversation
