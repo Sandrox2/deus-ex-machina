@@ -4,6 +4,8 @@
 
 - Teach the Mani skill how to work a logged-in website in Safari: open the tab from the terminal, let the user do the login, read narrowly, act by role and name, wait on text instead of pauses.
 
+- Record what navigating a real portal showed: scroll by page, click coordinates are screenshot pixels, narrow table columns truncate values.
+
 ## 0.5.0 · 17 December 2026
 
 - Keep macOS permissions across updates. `scripts/signing-identity.sh` creates a local code-signing identity once per Mac and builds use it. An ad-hoc signature made every update a new app, so macOS asked for the microphone again each time.
