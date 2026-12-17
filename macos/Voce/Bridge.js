@@ -1,6 +1,6 @@
 // Injected in the main frame of the local Voce page. Never forward speech or audio to Swift.
 (() => {
-  if (location.origin !== "http://127.0.0.1:8770" || window.voceDesktop) return;
+  if (location.origin !== "http://127.0.0.1:18770" || window.voceDesktop) return;
   const post = message => window.webkit.messageHandlers.voce.postMessage(message);
   const tracks = new Set();
   let intended = false, busy = false, desiredRevision = 0;

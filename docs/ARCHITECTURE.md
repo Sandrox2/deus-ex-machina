@@ -5,7 +5,7 @@ Five parts, each tunable on its own: `ears/`, `voice/`, `router/`, `hands/`, `ey
 ## Life of a phrase
 
 ```
-microphone (Safari page on 127.0.0.1:8770)
+microphone (Safari page on 127.0.0.1:18770)
    |  Silero VAD in the browser: start and end of speech (~0.45 s of silence)
    v
 Parakeet on MLX (ears/voce_stt.py, 127.0.0.1:8771)
@@ -19,7 +19,7 @@ router (router/mac_veloce.py): exact rules, Claude bypass, or Jev closed choices
    |  optional Gemini Flash Lite (SOLO_JEV = False)
    |  confident? yes -> run (osascript / Cua Driver / deep link), Claude never sees it
    v no
-POST /richiesta to the "voce" MCP server (8770) -> queue -> Claude Code reads it with voce_ascolta
+POST /richiesta to the "voce" MCP server (18770) -> queue -> Claude Code reads it with voce_ascolta
    v
 Claude answers with voce_rispondi -> /risposta -> /tts_flusso
    |  ElevenLabs streaming (PCM 24 kHz) -> Web Audio, plays from the first chunk
@@ -37,7 +37,7 @@ speaker (if the user talks over it, playback stops: barge-in)
 
 | What | Where | Started by |
 |---|---|---|
-| Mic page, page API (`/sessione`, `/tts`, `/tts_flusso`, `/richiesta`, `/risposta`, `/coda`), MCP server | 127.0.0.1:8770 | Claude Code (`claude mcp add voce`) |
+| Mic page, page API (`/sessione`, `/tts`, `/tts_flusso`, `/richiesta`, `/risposta`, `/coda`), MCP server | 127.0.0.1:18770 | Claude Code (`claude mcp add voce`) |
 | Transcription and fast commands (`/stt`, `/live/...`, `/comando`, `/stato`) | 127.0.0.1:8771 | `voce_apri`, if not already running |
 | Cua Driver daemon | `~/.cua-driver/mani.sock` | `src/hands/cua-mani` |
 

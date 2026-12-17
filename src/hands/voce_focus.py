@@ -40,7 +40,7 @@ def mostra(app=None, pid=None, wid=None):
 
 
 def coda():
-    conn = http.client.HTTPConnection("127.0.0.1", 8770, timeout=0.25)
+    conn = http.client.HTTPConnection("127.0.0.1", 18770, timeout=0.25)
     try:
         conn.request("GET", "/coda")
         r = conn.getresponse()

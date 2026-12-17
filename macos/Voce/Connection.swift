@@ -1,10 +1,10 @@
 import Foundation
 
 struct Connection {
-    static let home = URL(string: "http://127.0.0.1:8770/")!
+    static let home = URL(string: "http://127.0.0.1:18770/")!
     static func trusted(_ url: URL?) -> Bool {
         guard let url else { return false }
-        return url.scheme == "http" && url.host == "127.0.0.1" && url.port == 8770
+        return url.scheme == "http" && url.host == "127.0.0.1" && url.port == 18770
             && url.user == nil && url.password == nil && ["/", "", "/index.html"].contains(url.path)
             && url.query == nil && url.fragment == nil
     }

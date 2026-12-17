@@ -1,9 +1,9 @@
 import Foundation
-for path in ["http://127.0.0.1:8770", "http://127.0.0.1:8770/", "http://127.0.0.1:8770/index.html"] {
+for path in ["http://127.0.0.1:18770", "http://127.0.0.1:18770/", "http://127.0.0.1:18770/index.html"] {
     precondition(Connection.trusted(URL(string: path)))
 }
-for path in ["https://127.0.0.1:8770/", "http://localhost:8770/", "http://127.0.0.1:8771/",
-             "http://127.0.0.1:8770/other", "http://127.0.0.1:8770/?redirect=1", "http://127.0.0.1:8770@outside.test/"] {
+for path in ["https://127.0.0.1:18770/", "http://localhost:18770/", "http://127.0.0.1:8771/",
+             "http://127.0.0.1:18770/other", "http://127.0.0.1:18770/?redirect=1", "http://127.0.0.1:18770@outside.test/"] {
     precondition(!Connection.trusted(URL(string: path)))
 }
 var c = Connection()

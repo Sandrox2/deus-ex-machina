@@ -1,7 +1,8 @@
 # Release notes
 
-## Unreleased
+## 0.5.1 · 17 December 2026
 
+- Move voice from port 8770 to 18770. 8770 is Apple's registered photo-sharing port: `sharingd`, the macOS daemon behind AirDrop and Sharing, started listening on it in the middle of a working day and `voce_apri` could no longer open voice in any session. The app, the speech service, the router and the Safari page all use the new port, and the error now says how to see which program holds it. Claude sessions opened before this version need one `/mcp` reconnect.
 - Understand short phrases. Parakeet chooses the language by itself and on a phrase of one or two seconds it often chose English: *“Fai il login”* arrived as “File login”, *“Sì”* as “See”, *“Entra con SPID”* as “Entra go speed”. Phrases up to four seconds are now read a second time by Whisper with the language fixed to Italian, kept loaded in a local service so it costs half a second instead of two. Parakeet still decides whether anything was said at all, so noise does not become an invented phrase. `parole` in `config/config.json` lists the names and acronyms you use.
 - Stop the fast router from swallowing phrases it did not understand. Asked about a garbled phrase, the model answered “open the app that is already in front” with high confidence: nothing visible happened and Claude never received the phrase, so the same request was repeated in vain. An app now counts only if the phrase names it or starts like a command, and the app already in front only if it is named.
 - Tell Claude what the router did on its own. A phrase executed on the Mac without Claude now appears on the next one as `[Eseguite sul Mac senza passare da te: …]`, so Claude keeps the thread and can repair a wrong guess.
