@@ -92,6 +92,8 @@ Le sue frasi arrivano insieme alla risposta successiva, unite da «…». Conta 
 
 ## Se l'utente chiede di usare il Mac
 
+**Quando si lavora sul Mac con Mani, a voce quasi niente.** Nessun feedback parlato a ogni battuta, nessun messaggio lungo: azione, verifica, `voce_ascolta()`. Si parla solo per una domanda sua, un'ambiguità o un problema, e in quel caso una frase breve.
+
 Per le azioni visibili specifica `pid` e `window_id` al livello principale di `run_steps`. Il controllo della skill usa questi riferimenti per mantenere la finestra davanti. Se segnala una nuova frase, leggi la coda prima di riprovare. Per mostrare una zona in Safari usa Mani e verifica la finestra, senza cliccare sul contenuto.
 
 «Apri Note» e «Apri Note e scrivi …» possono essere eseguiti dalla pagina mentre l'utente parla. La dettatura diretta crea una nota nuova. Le frasi già gestite sul Mac non arrivano a Claude come richieste: compaiono nella riga `[Eseguite sul Mac senza passare da te: …]` della frase dopo. Se l'utente si riferisce alla nota appena dettata, controlla la nota davanti prima di agire. Non ricrearla. Se invece ricevi la richiesta completa, segui la procedura qui sotto.
