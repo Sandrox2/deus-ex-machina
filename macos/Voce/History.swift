@@ -51,9 +51,16 @@ final class History: NSView {
         ])
     }
     required init?(coder:NSCoder){ fatalError() }
+    private var lastNotice = ("", Date.distantPast)
     func line(_ who:String,_ text:String) {
         guard let store = content.textStorage else { return }
-        let color: NSColor = who == "Tu" ? .systemOrange : who == "Claude" ? .systemPurple : .secondaryLabelColor
+        if who == "Voce" {
+            // The same problem is reported once, not at every retry.
+            if lastNotice.0 == text && Date().timeIntervalSince(lastNotice.1) < 120 { return }
+            lastNotice = (text, Date())
+        }
+        let color: NSColor = who == "Tu" ? .systemOrange : who == "Claude" ? .systemPurple
+            : who.hasPrefix("Claude") ? NSColor.systemPurple.withAlphaComponent(0.55) : .secondaryLabelColor
         store.append(NSAttributedString(string:who+"\n",attributes:[.foregroundColor:color,.font:NSFont.systemFont(ofSize:13,weight:.semibold)]))
         store.append(NSAttributedString(string:text+"\n\n",attributes:[.foregroundColor:NSColor.labelColor,.font:NSFont.systemFont(ofSize:16)]))
         content.scrollToEndOfDocument(nil)

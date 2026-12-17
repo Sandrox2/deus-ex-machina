@@ -35,9 +35,11 @@ struct Connection {
         wantsMic = on
     }
 
-    mutating func update(server: Bool, ears: Bool, pid: Int?) -> Bool {
+    // A session the user did not choose must not inherit an open microphone. A handover is their choice:
+    // they opened voice in another Claude session, so listening continues there.
+    mutating func update(server: Bool, ears: Bool, pid: Int?, handover: Bool = false) -> Bool {
         let changed = server && assistant != nil && pid != assistant
-        if changed { wantsMic = false }
+        if changed && !handover { wantsMic = false }
         if server { assistant = pid }
         reachable = server
         earsReady = ears

@@ -51,6 +51,12 @@ precondition(!c.canStart)                                  // switching off forg
 c.insist()
 precondition(!c.insisted || c.busy)
 _ = MicrophoneUse.others()                                 // must not crash without a call
+c = Connection()
+_ = c.update(server: true, ears: true, pid: 20)
+c.pageReady = true
+c.requestMic(true)
+precondition(c.update(server: true, ears: true, pid: 21, handover: true) && c.wantsMic)   // voice moved on request
+precondition(c.update(server: true, ears: true, pid: 22) && !c.wantsMic)                  // unknown session: mic off
 print("OK: trusted navigation, explicit restart, different session, pause during startup, pause during a call")
 import AVFoundation
 var detector = Detector()

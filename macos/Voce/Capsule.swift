@@ -31,6 +31,13 @@ final class Shortcut {
 
 final class Meter: NSView {
     var color = NSColor.white
+    var click: (() -> Void)?
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { click?() }
+    }
     var samples = [CGFloat](repeating: 0, count: 9)
     func update(_ input: Double, _ tint: NSColor) {
         color = tint
@@ -81,6 +88,7 @@ final class Capsule: NSPanel {
     let bubble = NSButton()
     var toggle: (() -> Void)?
     var expand: (() -> Void)?
+    var hush: (() -> Void)?
     private var heading = ""
     private var caption: String?
     private var captionEnds = Date.distantPast
@@ -111,6 +119,8 @@ final class Capsule: NSPanel {
         text.textColor = .white
         text.lineBreakMode = .byTruncatingTail
         text.autoresizingMask = [.width]
+        meter.click = { [weak self] in self?.hush?() }
+        meter.toolTip = "Clic per interrompere la voce"
         surface.addSubview(meter)
         surface.addSubview(text)
         // One switch for everything: off means Voce neither listens nor speaks and Mani cannot touch the Mac.
@@ -154,8 +164,9 @@ final class Capsule: NSPanel {
             // A long sentence keeps its latest words in view.
             text.lineBreakMode = caption == nil ? .byTruncatingTail : .byTruncatingHead
         }
-        let wanted = caption == nil ? Self.narrow
-            : max(Self.narrow, min(ceil((shown as NSString).size(withAttributes: [.font: font]).width) + 6, 400))
+        // A state or an error gets the room its words need, up to a point. A caption can take more.
+        let wanted = max(Self.narrow, min(ceil((shown as NSString).size(withAttributes: [.font: font]).width) + 6,
+                                          caption == nil ? 250 : 400))
         let width = 266 - Self.narrow + wanted
         guard abs(frame.width - width) > 1 else { return }
         let rect = NSRect(x: frame.midX - width/2, y: frame.minY, width: width, height: frame.height)
@@ -171,6 +182,7 @@ final class Capsule: NSPanel {
         let active = activity != "off"
         let waiting = activity == "ready"
         let tint = speaking || label == "Claude occupato" ? NSColor.systemPurple.blended(withFraction: 0.38, of: .white)! :
+            activity == "switch" ? NSColor(srgbRed: 1, green: 0.53, blue: 0.23, alpha: 0.45) :
             activity == "deaf" ? NSColor(srgbRed: 1, green: 0.36, blue: 0.33, alpha: 1) :
             active ? NSColor(srgbRed: 1, green: 0.53, blue: 0.23, alpha: 1) : .lightGray
         let title: String
@@ -183,7 +195,8 @@ final class Capsule: NSPanel {
         case "Avvio in Terminale": title = "Terminale…"
         case "Claude occupato": title = "Claude lavora"
         case "In pausa: call in corso": title = "Pausa · in call"
-        default: title = label.count > 17 ? "Controlla Voce" : label
+        // An error names its cause on the capsule itself: the first sentence of the message.
+        default: title = label.split(separator: ".", maxSplits: 1).first.map(String.init) ?? label
         }
         heading = title
         layoutText()

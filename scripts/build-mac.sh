@@ -16,6 +16,10 @@ iconutil -c icns "$work/Voce.iconset" -o "$app/Contents/Resources/Voce.icns"
 /usr/bin/plutil -lint "$app/Contents/Info.plist"
 swiftc -O -target arm64-apple-macos12.0 -module-cache-path "$PWD/build/Modules" \
     macos/Voce/*.swift -o "$app/Contents/MacOS/Voce"
-codesign --force --sign - "$app"
+# A stable local identity keeps macOS permissions across updates (scripts/signing-identity.sh, once per Mac).
+# Without it the signature is ad hoc and macOS asks for the microphone again after every build.
+identity="-"
+if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Voce Local Signing"'; then identity="Voce Local Signing"; fi
+codesign --force --sign "$identity" "$app"
 codesign --verify --strict "$app"
 printf 'Built %s\n' "$app"
