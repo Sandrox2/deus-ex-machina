@@ -73,6 +73,14 @@ for i in 0..<4410 { wide.floatChannelData![0][i] = 0.2 * sin(Float(i) * 0.0627) 
 let wideConverter = InputConverter(array)!
 let heard = (0..<5).flatMap { _ in wideConverter.convert(wide) }
 precondition(sqrt(heard.reduce(Float.zero) { $0 + $1*$1 } / Float(heard.count)) > 0.1)
+// AirPods switch to 24 kHz once their microphone opens: the same converter must follow the new format.
+let headset = AVAudioFormat(standardFormatWithSampleRate:24000,channels:1)!
+let narrow = AVAudioPCMBuffer(pcmFormat:headset,frameCapacity:2400)!
+narrow.frameLength = 2400
+for i in 0..<2400 { narrow.floatChannelData![0][i] = 0.2 * sin(Float(i) * 0.115) }
+let switched = (0..<10).flatMap { _ in wideConverter.convert(narrow) }
+precondition(abs(switched.count - 16000) < 320)
+precondition(sqrt(switched.reduce(Float.zero) { $0 + $1*$1 } / Float(switched.count)) > 0.1)
 MainActor.assumeIsolated {
     let pcm = Audio.pcm([0,0,0xff,0x7f,0,0x80], format:AVAudioFormat(standardFormatWithSampleRate:24000,channels:1)!)!
     let values = pcm.floatChannelData![0]

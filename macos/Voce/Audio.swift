@@ -2,20 +2,33 @@ import AVFoundation
 import Foundation
 
 final class InputConverter {
-    let output = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
-    let converter: AVAudioConverter
+    static let output = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
+    private var converter: AVAudioConverter
+    private var source: AVAudioFormat
     init?(_ source: AVAudioFormat) {
+        guard let converter = Self.make(source) else { return nil }
+        self.converter = converter
+        self.source = source
+    }
+
+    static func make(_ source: AVAudioFormat) -> AVAudioConverter? {
         guard source.sampleRate > 0, source.channelCount > 0,
               let converter = AVAudioConverter(from: source, to: output) else { return nil }
         // Voice processing exposes the built-in microphone as a discrete multichannel stream (9 channels on
         // a MacBook Pro). The default mapping to mono yields silence, so read the processed first channel.
         if source.channelCount > 1 { converter.channelMap = [0] }
-        self.converter = converter
+        return converter
     }
 
     func convert(_ buffer: AVAudioPCMBuffer) -> [Float] {
+        // Bluetooth headsets change rate and channels while they switch profile. Follow the buffers that arrive.
+        if buffer.format != source {
+            guard let next = Self.make(buffer.format) else { return [] }
+            converter = next
+            source = buffer.format
+        }
         let capacity = AVAudioFrameCount(ceil(16000 * Double(buffer.frameLength) / buffer.format.sampleRate)) + 128
-        guard let out = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: capacity) else { return [] }
+        guard let out = AVAudioPCMBuffer(pcmFormat: Self.output, frameCapacity: capacity) else { return [] }
         var once = true
         var error: NSError?
         let status = converter.convert(to: out, error: &error) { _, flag in
@@ -34,6 +47,8 @@ final class InputConverter {
     let player = AVAudioPlayerNode()
     let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
     private var installed = false
+    private var observer: NSObjectProtocol?
+    private var restart: Task<Void, Never>?
     private var generation = 0
     private var pending = 0
     private var fallback: AVAudioPlayer?
@@ -48,18 +63,26 @@ final class InputConverter {
     private(set) var echoCancellation = false
 
     func start() throws {
+        try open()
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+                                                          object: engine, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.deviceChanged() }
+        }
+    }
+
+    private func open() throws {
         let mic = engine.inputNode
         guard mic.inputFormat(forBus: 0).sampleRate > 0 else { throw AudioError.noInput }
         do { try mic.setVoiceProcessingEnabled(true); echoCancellation = mic.isVoiceProcessingEnabled }
         catch { echoCancellation = false }
-        let source = mic.outputFormat(forBus: 0)
-        guard let converter = InputConverter(source) else { throw AudioError.noInput }
-        engine.attach(player)
+        guard let converter = InputConverter(mic.outputFormat(forBus: 0)) else { throw AudioError.noInput }
+        if player.engine == nil { engine.attach(player) }
         engine.connect(player, to: engine.mainMixerNode, format: format)
         generation += 1
         let turn = generation
         lastFrame = Date()
-        mic.installTap(onBus: 0, bufferSize: 1024, format: source) { [weak self] buffer, _ in
+        // No fixed tap format: the node's own format can change under the tap when the device changes.
+        mic.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
             let samples = converter.convert(buffer)
             guard !samples.isEmpty else { return }
             DispatchQueue.main.async {
@@ -73,9 +96,32 @@ final class InputConverter {
         try engine.start()
     }
 
+    // Connecting AirPods or another device stops the engine. Several notices arrive while Bluetooth
+    // switches profile, so wait for them to settle and then reopen the microphone on the new device.
+    private func deviceChanged() {
+        guard installed else { return }
+        restart?.cancel()
+        restart = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            for _ in 0..<5 {
+                guard let self, !Task.isCancelled, self.installed else { return }
+                self.silence()
+                self.engine.inputNode.removeTap(onBus: 0)
+                self.engine.stop()
+                if (try? self.open()) != nil { return }
+                try? await Task.sleep(nanoseconds: 600_000_000)
+            }
+            guard let self, !Task.isCancelled, self.installed else { return }
+            self.onFailure?("Microfono non disponibile. Controlla l’ingresso audio.")
+        }
+    }
+
     enum AudioError: Error { case noInput, badResponse, noSound }
     func stop() {
         generation += 1
+        restart?.cancel()
+        restart = nil
+        if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
         silence()
         if installed { engine.inputNode.removeTap(onBus: 0); installed = false }
         engine.stop()
