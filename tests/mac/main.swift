@@ -64,6 +64,15 @@ let steady = (0..<10).map { _ in converter.convert(samples).count }.reduce(0,+)
 precondition(abs(steady - 16000) < 320) // AVAudioConverter buffers partial packets
 let longRun = (0..<100).map { _ in converter.convert(samples).count }.reduce(0,+)
 precondition(abs(longRun - 160000) < 320)
+// Voice processing delivers nine discrete channels with speech on the first one.
+let array = AVAudioFormat(standardFormatWithSampleRate:44100,
+    channelLayout:AVAudioChannelLayout(layoutTag:kAudioChannelLayoutTag_DiscreteInOrder | 9)!)
+let wide = AVAudioPCMBuffer(pcmFormat:array,frameCapacity:4410)!
+wide.frameLength = 4410
+for i in 0..<4410 { wide.floatChannelData![0][i] = 0.2 * sin(Float(i) * 0.0627) }
+let wideConverter = InputConverter(array)!
+let heard = (0..<5).flatMap { _ in wideConverter.convert(wide) }
+precondition(sqrt(heard.reduce(Float.zero) { $0 + $1*$1 } / Float(heard.count)) > 0.1)
 MainActor.assumeIsolated {
     let pcm = Audio.pcm([0,0,0xff,0x7f,0,0x80], format:AVAudioFormat(standardFormatWithSampleRate:24000,channels:1)!)!
     let values = pcm.floatChannelData![0]
