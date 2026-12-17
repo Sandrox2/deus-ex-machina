@@ -6,6 +6,7 @@
 - Switch audio devices in about a second. Going from the Mac speakers to AirPods took twenty-five seconds: Voce retried an echo cancellation the headset refuses and noticed a silent input only after four seconds. It now remembers the refusal, detects a stalled input in a second and a half, shows **Cambio audio…** with the new device name, and starts the interrupted answer again on the new device.
 - Do not lose answers. One that arrives while someone is talking waits for the next pause. Click the bars to silence Voce while it speaks.
 - Keep the microphone on when voice moves to another Claude session, and stop opening a new session when one is already open: Voce waits for «voce» there. *Apri una sessione nuova di Claude* in the menu starts a fresh one.
+- Separate Mani from the voice switch. Switching voice off also blocked Mac control in every Claude session, including ones used only by typing. The capsule switch now governs voice alone. Mani has its own emergency stop, *Mani: controllo del Mac*, in the menu.
 - Name the cause of a problem on the capsule and report it once in the conversation instead of at every retry.
 - Start voice in any Claude session, including one already at work. `voce_apri` takes the voice over from the session that holds it instead of failing on the busy port, and `voce_chiudi` releases it. The session that loses it is told so and continues in chat. A session still running an earlier version cannot hand over: close it once.
 - Give Claude eyes. Every phrase now arrives with the scene on screen at that moment: frontmost app, window, Safari tab, focused element, selected text and visible windows, captured in about 0.15 seconds. Claude starts from it instead of looking first, and understands “this” and “here”. The new `voce_guarda` tool checks the screen before an outcome is reported, optionally with an image of the front window. Restart the voice session to load it.
@@ -13,7 +14,7 @@
 
 ## 0.4.0 · 17 December 2026
 
-- One switch, always in the capsule: it turns Voce and Mani on and off together. Off stops listening and speech and makes Mani refuse every action on the Mac, at once and without disconnecting any Claude session. Control + Option + Space and the menu flip the same switch.
+- One switch, always in the capsule. In this version it also blocked Mani; 0.5.0 separates the two. Control + Option + Space and the menu flip the same switch.
 - See that Voce hears you. The bars follow the real microphone signal whenever it is open, and the words it understood appear in the capsule while you speak. A dead input shows as **Non ti sento** instead of looking like patient listening.
 - Stay out of calls. When another app captures the microphone Voce pauses and resumes when the call ends. *Ascolta comunque* in the menu overrides it for that call.
 - Keep Mani connected. A bridge in front of the driver restarts the daemon on the next request after a stop or the 24-hour limit, instead of leaving every session disconnected. Sessions opened before this version need one `/mcp` reconnect.
