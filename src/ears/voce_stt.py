@@ -54,6 +54,8 @@ try:
 except ValueError as _ex:
     SERVIZIO, ERRORE_CONFIG = None, str(_ex)
 LOCALE = SERVIZIO is None or bool(config.CONFIG.get("parakeet_di_riserva"))
+# Rilettura di Whisper sulle frasi corte: meno errori di lingua, mezzo secondo in più a frase. Spenta = solo Parakeet.
+SECONDA_LETTURA = SERVIZIO is None and config.CONFIG.get("seconda_lettura", True) is not False
 
 
 def _wav(audio) -> bytes:
@@ -188,7 +190,8 @@ def riascolta(audio, testo):
     if lettura.riempitivo(testo):
         registra("riempitivo")
         return ""
-    if lettura.serve_seconda(testo, len(audio) / 16000, sicura=mac_veloce.fissa(testo)) and WHISPER.is_file():
+    if (SECONDA_LETTURA and WHISPER.is_file()
+            and lettura.serve_seconda(testo, len(audio) / 16000, sicura=mac_veloce.fissa(testo))):
         t = time.time()
         italiano = whisper_servizio(audio)
         if italiano is None and (lettura.INCERTO.search(testo) or lettura.altro_alfabeto(testo)):
@@ -395,6 +398,6 @@ if __name__ == "__main__":
         registra("trascrizione_ko", ERRORE_CONFIG)
     if LOCALE:
         threading.Thread(target=lavoratore, daemon=True).start()
-    if SERVIZIO is None:  # col cloud la lingua è già fissata: la seconda lettura non serve
+    if SECONDA_LETTURA:  # col cloud la lingua è già fissata: la seconda lettura non serve
         threading.Thread(target=avvia_whisper, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", PORTA), Gestore).serve_forever()

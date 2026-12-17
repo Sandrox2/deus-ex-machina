@@ -6,6 +6,7 @@
   "whisper_modello": "~/Library/Application Support/ru.starmel.OpenSuperWhisper/whisper-models/ggml-large-v3-turbo.bin",
   "trascrizione": "locale",
   "parakeet_di_riserva": false,
+  "seconda_lettura": true,
   "parole": [],
   "siti": {},
   "notion_pagine": {},

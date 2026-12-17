@@ -101,6 +101,21 @@ def ears(servizio, modello):
     return ns, log
 
 
+class SecondReading(unittest.TestCase):
+    def test_off_means_parakeet_alone(self):
+        path = SRC / "ears/voce_stt.py"
+        body = [n for n in ast.parse(path.read_text()).body if getattr(n, "name", "") in {"riascolta", "rifinisci"}]
+        whisper = Mock(return_value="Fai il login")
+        ns = {"SECONDA_LETTURA": False, "WHISPER": SimpleNamespace(is_file=lambda: True), "registra": Mock(), "re": re,
+              "time": __import__("time"), "lettura": __import__("lettura"), "whisper_servizio": whisper,
+              "whisper_comando": whisper, "mac_veloce": SimpleNamespace(fissa=lambda t: False)}
+        exec(compile(ast.Module(body=body, type_ignores=[]), str(path), "exec"), ns)
+        self.assertEqual(ns["riascolta"]([0.0] * 16000, "File login"), "File login")
+        whisper.assert_not_called()
+        ns["SECONDA_LETTURA"] = True
+        self.assertEqual(ns["riascolta"]([0.0] * 16000, "File login"), "Fai il login")
+
+
 class Ears(unittest.TestCase):
     def test_local_is_unchanged(self):
         ns, _ = ears(None, object())

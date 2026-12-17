@@ -34,7 +34,8 @@ DEFAULT = {
     },
     "parole": [],            # nomi propri e sigle che dici spesso: il servizio cloud li riceve tutti, Whisper i primi
     "trascrizione": "locale",  # "locale" (Parakeet sul Mac) oppure "elevenlabs", "openai", "groq": vedi ears/cloud.py
-    "parakeet_di_riserva": False,  # col cloud tiene anche Parakeet: parole in diretta e riserva se il servizio cade
+    "parakeet_di_riserva": False,
+    "seconda_lettura": True,   # in locale Whisper rilegge le frasi corte: meno errori, mezzo secondo in più; false = solo Parakeet  # col cloud tiene anche Parakeet: parole in diretta e riserva se il servizio cade
     "notion_pagine": {},     # titolo della pagina -> id di 32 caratteri (aperta con notion://)
     "sinonimi_pagine": {},   # titolo della pagina -> come la si chiama a voce (aiuta Jev e Gemini)
 }
