@@ -14,7 +14,7 @@ LUNGA = 8.0   # oltre la seconda lettura costa troppo e Parakeet ha abbastanza c
 
 # Segni di una lingua sbagliata in una frase più lunga di BREVE.
 INCERTO = re.compile(r"\b(?:well|the|pretty|you|up is|screen|scream|counter|place of|please|file you|open|write|i'm|"
-                     r"it's|what|with|yeah|abre|essa|fácil|obrigado|você|gracias|por favor)\b|[ãõñ¿¡]", re.I)
+                     r"it's|what|with|yeah|bye|abre|essa|fácil|obrigado|você|gracias|por favor)\b|[ãõñ¿¡]", re.I)
 RIEMPITIVI = {"mm", "mmm", "mh", "mhm", "hm", "hmm", "um", "uh", "uhm", "ehm", "em", "eh", "ah", "oh"}
 # Frasi che Whisper scrive quando non c'è niente da sentire.
 INVENTATE = {"grazie", "grazie a tutti", "grazie mille", "grazie per l attenzione", "grazie per la visione",
@@ -48,8 +48,14 @@ def scegli(parakeet: str, whisper: "str | None") -> str:
     italiano = (whisper or "").strip()
     if not italiano or italiano.startswith(("[", "(", "*")) or altro_alfabeto(italiano):
         return parakeet
-    detta = norma(italiano)
+    detta, sentita = norma(italiano), norma(parakeet)
+    # Una lettera sola («e», «C») non è una frase: Whisper la scrive quando non capisce, e «No» diventava «e».
+    if len(detta.replace(" ", "")) <= 1 < len(sentita.replace(" ", "")):
+        return parakeet
+    # Whisper scrive inglese anche con l'italiano fissato («Vai» → «Bye»): in quel caso vale Parakeet, se è italiano.
+    if INCERTO.search(italiano) and not INCERTO.search(parakeet):
+        return parakeet
     if detta in INVENTATE or detta.startswith("sottotitoli"):
-        if difflib.SequenceMatcher(None, detta, norma(parakeet)).ratio() < 0.5:
+        if difflib.SequenceMatcher(None, detta, sentita).ratio() < 0.5:
             return parakeet
     return italiano

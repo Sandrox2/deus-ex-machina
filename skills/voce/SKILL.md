@@ -19,7 +19,7 @@ description: Conversazione a voce con l'utente attraverso l'MCP «voce» (Parake
 
 # Voce: l'utente parla, Claude lavora e risponde
 
-Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (mezzo secondo di silenzio), Parakeet trascrive sul Mac in un decimo di secondo, le frasi corte vengono rilette in italiano da Whisper (mezzo secondo) e la frase arriva a questa sessione. Quello che l'utente sente è il testo di `voce_rispondi`, letto parola per parola dalla voce di ElevenLabs in streaming (di riserva Google, poi la voce del Mac). L'utente può interrompere: se parla sopra, la voce si ferma e la sua frase arriva come le altre. Tutto il resto (posta, calendario, vault, Linear, ricerche, bozze) lo fa Claude con le regole e gli strumenti di sempre.
+Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (mezzo secondo di silenzio), Parakeet trascrive sul Mac in un decimo di secondo, le frasi corte vengono rilette in italiano da Whisper (mezzo secondo), oppure un servizio cloud scelto nelle impostazioni trascrive tutta la frase, e la frase arriva a questa sessione. Quello che l'utente sente è il testo di `voce_rispondi`, letto parola per parola dalla voce di ElevenLabs in streaming (di riserva Google, poi la voce del Mac). L'utente può interrompere: se parla sopra, la voce si ferma e la sua frase arriva come le altre. Tutto il resto (posta, calendario, vault, Linear, ricerche, bozze) lo fa Claude con le regole e gli strumenti di sempre.
 
 ## Il giro
 

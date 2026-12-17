@@ -32,7 +32,9 @@ DEFAULT = {
         "github": "https://github.com/",
         "utilizzo di claude": "https://claude.ai/settings/usage", "uso di claude": "https://claude.ai/settings/usage",
     },
-    "parole": [],            # nomi propri e sigle che dici spesso: la seconda lettura li scrive giusti
+    "parole": [],            # nomi propri e sigle che dici spesso: il servizio cloud li riceve tutti, Whisper i primi
+    "trascrizione": "locale",  # "locale" (Parakeet sul Mac) oppure "elevenlabs", "openai", "groq": vedi ears/cloud.py
+    "parakeet_di_riserva": False,  # col cloud tiene anche Parakeet: parole in diretta e riserva se il servizio cade
     "notion_pagine": {},     # titolo della pagina -> id di 32 caratteri (aperta con notion://)
     "sinonimi_pagine": {},   # titolo della pagina -> come la si chiama a voce (aiuta Jev e Gemini)
 }

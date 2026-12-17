@@ -5,7 +5,7 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parent
 SOURCES = {
     "voice": ("voice/voce_mcp.py", "eyes/occhi.py"),
-    "ears": ("ears/voce_stt.py", "ears/lettura.py", "hands/note_live.py", "router/mac_veloce.py"),
+    "ears": ("ears/voce_stt.py", "ears/lettura.py", "ears/cloud.py", "hands/note_live.py", "router/mac_veloce.py"),
 }
 
 
