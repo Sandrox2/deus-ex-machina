@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.3.4 · 17 December 2026
+
+- Open the microphone during a call and with Bluetooth headsets. When echo cancellation is refused or delivers no audio, Voce falls back to plain input, and it builds a fresh audio engine after every device change.
+- Write a technical audio trace to `~/Library/Caches/com.lemons.voce/audio.log`: formats, device changes and error codes, never speech or text.
+
 ## 0.3.3 · 17 December 2026
 
 - Keep listening when AirPods or another audio device connects. macOS stops the audio engine on a device change; Voce now reopens the microphone on the new device and follows its sample rate. The no-signal check allows one recovery per incident instead of one per session.

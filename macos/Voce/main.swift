@@ -156,6 +156,7 @@ import AVFoundation
             }
             c.onLine = { [weak self] in self?.history.line($0,$1) }
             c.onError = { [weak self] message in
+                Trace.write("notice: " + message)
                 self?.history.line("Voce",message)
                 self?.notice = message
                 self?.render()
@@ -166,6 +167,7 @@ import AVFoundation
     }
 
     func fail(_ message: String) {
+        Trace.write("fail: " + message)
         requestMic(false)
         notice = message
         history.line("Voce",message)
