@@ -9,7 +9,7 @@ Registrazione: claude mcp add voce -s user -- uv run --script <percorso di quest
 Pagina su http://127.0.0.1:8770, solo su questo Mac. Le chiavi restano qui (variabili d'ambiente o file
 indicato da VOCE_ENV_FILE); al browser va un token per una conversazione.
 """
-import asyncio, json, os, queue, re, select, shutil, socket, subprocess, sys, threading, time
+import asyncio, errno, json, os, queue, re, select, shutil, socket, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -123,6 +123,11 @@ STRUMENTO = {
 richieste: "queue.Queue[str]" = queue.Queue()   # dalla pagina a Claude
 risposte: "queue.Queue[tuple[str, bool]]" = queue.Queue()  # da Claude alla pagina: (testo, sta ancora lavorando)
 avviato = threading.Event()
+server = None                # il server della pagina, finché questa sessione tiene la voce
+ceduta = threading.Event()   # un'altra sessione di Claude ha preso la voce
+presa_alle = 0.0             # quando questa sessione l'ha presa da un'altra
+CEDUTA = ("La voce è passata a un'altra sessione di Claude, su richiesta dell'utente. Qui il giro a voce è finito: "
+          "non richiamare voce_ascolta né voce_rispondi. Il lavoro in corso continua in chat.")
 ultima_scena = None  # che cosa c'era sullo schermo quando è arrivata l'ultima frase: mai nei registri
 ultima_pagina = 0.0
 ultimo_comando = 0.0
@@ -198,7 +203,7 @@ async def prendi_frasi(attesa: float) -> "str | None":
             break
         except queue.Empty:
             residuo = scadenza - time.monotonic()
-            if residuo <= 0:
+            if residuo <= 0 or ceduta.is_set():
                 return None
             await asyncio.sleep(min(0.04, residuo))
     while True:
@@ -243,6 +248,7 @@ class Gestore(BaseHTTPRequestHandler):
         elif self.path == "/coda":
             adesso = time.monotonic()
             self._json({"in_attesa": richieste.qsize(), "claude": PID_CLAUDE, "revision": SOURCE_REVISION,
+                        "passaggio": time.monotonic() - presa_alle < 15,  # cambio di sessione voluto: il microfono resta
                         "attiva": adesso - ultima_pagina < 8 and adesso - ultimo_comando < 120})
         elif self.path == "/risposta":  # attesa lunga: la pagina chiede se Claude ha risposto
             # Una scheda ricaricata non deve consumare le risposte della nuova connessione.
@@ -275,6 +281,14 @@ class Gestore(BaseHTTPRequestHandler):
         # I client locali (voce_stt.py) non impostano Origin.
         if self.headers.get("Origin") not in (None, f"http://127.0.0.1:{PORTA}"):
             self.send_error(403)
+            return
+        if self.path == "/cedi":
+            # Solo un'altra sessione su questo Mac, mai una pagina web: nessun Origin e l'indirizzo locale esatto.
+            if self.headers.get("Origin") is not None or self.headers.get("Host") != f"127.0.0.1:{PORTA}":
+                self.send_error(403)
+                return
+            self._json({"ok": True})
+            cedi()
             return
         n = int(self.headers.get("Content-Length") or 0)
         dati = json.loads(self.rfile.read(n) or b"{}")
@@ -337,17 +351,62 @@ class Gestore(BaseHTTPRequestHandler):
         pass
 
 
+def cedi():
+    """Un'altra sessione ha chiamato voce_apri: si libera la porta e il giro a voce qui finisce."""
+    global server
+    vecchio, server = server, None
+    avviato.clear()
+    ceduta.set()
+    registra("voce_ceduta")
+    if vecchio:
+        threading.Thread(target=lambda: (vecchio.shutdown(), vecchio.server_close()), daemon=True).start()
+
+
+def chiedi_la_voce():
+    """Chiede alla sessione che tiene la voce di cederla. Chi non sa farlo è di una versione precedente."""
+    richiesta = urllib.request.Request(f"http://127.0.0.1:{PORTA}/cedi", data=b"{}")
+    try:
+        urllib.request.urlopen(richiesta, timeout=2).read()
+    except urllib.error.HTTPError as ex:
+        ex.close()
+        raise RuntimeError("Un'altra sessione di Claude tiene la voce con una versione che non sa cederla. "
+                           "Va chiusa quella sessione, poi si richiama voce_apri.") from ex
+    except OSError:
+        pass  # si è già liberata, o sta chiudendo
+
+
 def avvia_pagina():
+    """La voce vive in una sessione alla volta. Chi la apre la prende da chi la tiene, anche a metà lavoro."""
+    global server, presa_alle
     if avviato.is_set():
         return
-    srv = ThreadingHTTPServer(("127.0.0.1", PORTA), Gestore)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    passaggio = False
+    for tentativo in range(40):
+        try:
+            nuovo = ThreadingHTTPServer(("127.0.0.1", PORTA), Gestore)
+            break
+        except OSError as ex:
+            if ex.errno != errno.EADDRINUSE:
+                raise
+            if not passaggio:
+                chiedi_la_voce()
+                passaggio = True
+            time.sleep(0.1)
+    else:
+        raise RuntimeError("La porta della voce non si libera: un'altra sessione la tiene ancora.")
+    server = nuovo
+    threading.Thread(target=nuovo.serve_forever, daemon=True).start()
+    ceduta.clear()
+    if passaggio:
+        presa_alle = time.monotonic()
+        registra("voce_presa")
     avviato.set()
 
 
 mcp = FastMCP("voce", instructions=(
     f"Modalità conversazione a voce con {NOME}. Regole complete nella skill «voce»: caricala prima di iniziare. "
-    "Quando chiede di parlare a voce: voce_apri, poi voce_ascolta. "
+    "Quando chiede di parlare a voce: voce_apri, poi voce_ascolta. voce_apri funziona in qualsiasi sessione, "
+    "anche a metà di un lavoro: prende la voce dalla sessione che la tiene. «Chiudi la voce»: voce_chiudi. "
     "Ogni frase arriva con una riga [Scena …]: è ciò che c'era sullo schermo mentre parlava (app davanti, "
     "finestra, elemento a fuoco, selezione, scheda di Safari). Parti da lì invece di guardare prima, e usala "
     "per capire «questo», «qui», «questa pagina». Prima di dire che un'azione è riuscita chiama voce_guarda: "
@@ -411,7 +470,10 @@ def apri_interfaccia():
 async def voce_apri() -> str:
     """Avvia Parakeet e apre Voce.app se installata, altrimenti Safari. Voce.app avvia il microfono al primo avvio, rispettando la pausa."""
     avvia_orecchie()
-    avvia_pagina()
+    try:
+        await asyncio.to_thread(avvia_pagina)
+    except RuntimeError as ex:
+        return str(ex)
     return await asyncio.to_thread(apri_interfaccia) + " Ora chiama voce_ascolta."
 
 
@@ -437,6 +499,17 @@ async def voce_guarda(immagine: bool = False):
         return [testo, Image(data=foto.read_bytes(), format="jpeg")]
 
 
+@mcp.tool()
+async def voce_chiudi() -> str:
+    """Chiude il giro a voce in questa sessione e libera la voce, che si può riaprire qui o in un'altra
+    sessione di Claude. Usalo quando l'utente dice di chiudere la voce o di spostarla altrove."""
+    if not avviato.is_set():
+        return "La voce non è aperta in questa sessione."
+    cedi()
+    ceduta.clear()
+    return "Voce chiusa in questa sessione. Si riapre con voce_apri, qui o in un'altra sessione."
+
+
 NESSUNA = "Nessuna frase in questo intervallo. Chiama voce_ascolta per continuare ad ascoltare."
 
 
@@ -444,9 +517,13 @@ NESSUNA = "Nessuna frase in questo intervallo. Chiama voce_ascolta per continuar
 async def voce_ascolta(attesa_secondi: int = 240) -> str:
     """Ascolta in silenzio. Dopo un comando eseguito sul Mac usa direttamente questo strumento
     con l'attesa normale, senza dire «fatto». Con attesa_secondi=0 controlla solo le correzioni in coda."""
+    if ceduta.is_set():
+        return CEDUTA
     if not avviato.is_set():
         return "La voce non è aperta: chiama prima voce_apri."
     testo = await prendi_frasi(attesa_secondi)
+    if ceduta.is_set():
+        return CEDUTA
     if testo is None and attesa_secondi == 0:
         return "Nessuna correzione in coda. Prosegui solo il lavoro già autorizzato."
     return f"{NOME} (a voce): {testo}" if testo is not None else NESSUNA
@@ -457,6 +534,8 @@ async def voce_rispondi(testo: str, ascolta: bool = True, attesa_secondi: int = 
     """Parla per rispondere a una domanda, riferire un risultato richiesto, chiedere conferma o segnalare
     un problema. Per un comando visibile riuscito usa invece voce_ascolta(). Con ascolta=True attende
     già la prossima frase; con ascolta=False torna subito."""
+    if ceduta.is_set():
+        return CEDUTA
     if not avviato.is_set():
         return "La voce non è aperta."
     nel_frattempo = await prendi_frasi(0)
@@ -474,6 +553,8 @@ async def voce_rispondi(testo: str, ascolta: bool = True, attesa_secondi: int = 
     if not ascolta:
         return "Detto. Fai il lavoro, poi voce_rispondi con l'esito."
     seguito = await prendi_frasi(attesa_secondi)
+    if ceduta.is_set():
+        return "Detto. " + CEDUTA
     return f"Detto. {NOME} (a voce): {seguito}" if seguito is not None else f"Detto. {NESSUNA}"
 
 
