@@ -1,0 +1,63 @@
+# Esempio di manifest per il demone Cua Driver in modalità bounded: solo questi strumenti e solo queste app.
+# Si copia in ~/.cua-driver/manifest-mani.yaml. Aggiungi o togli app a tuo giudizio.
+# Fuori di proposito: WhatsApp, Telegram, Chrome. Invii di mail e messaggi sempre con conferma esplicita dell'utente.
+# Esclusi anche gli strumenti kill_app, run_script, clipboard_*, browser_*, install_extension, set_config, recording, update.
+version: 3
+# Scadenze: 24 ore comunque (massimo consentito dal driver). `cua-mani off` le spegne.
+expires_after: 24h
+idle_timeout: 24h
+
+allow:
+  tools:
+    - check_permissions
+    - start_session
+    - end_session
+    - get_session
+    - list_sessions
+    - list_apps
+    - list_windows
+    - get_window_state
+    - get_desktop_state
+    - get_screen_size
+    - get_cursor_position
+    - get_guide
+    - verify_state
+    - launch_app
+    - bring_to_front
+    - click
+    - double_click
+    - right_click
+    - scroll
+    - drag
+    - move_cursor
+    - type_text
+    - set_value
+    - press_key
+    - hotkey
+    - invoke_menu
+    - run_steps
+    - set_window_frame
+
+resources:
+  apps:
+    - { bundle_id: com.apple.finder, launch: true, windows: all }
+    - { bundle_id: com.apple.Notes, launch: true, windows: all }
+    - { bundle_id: com.apple.systempreferences, launch: true, windows: all }
+    - { bundle_id: com.apple.Preview, launch: true, windows: all }
+    - { bundle_id: com.apple.TextEdit, launch: true, windows: all }
+    - { bundle_id: com.apple.iCal, launch: true, windows: all }
+    - { bundle_id: com.apple.Safari, launch: true, windows: all }
+    - { bundle_id: com.apple.reminders, launch: true, windows: all }
+    - { bundle_id: com.apple.Music, launch: true, windows: all }
+    - { bundle_id: com.spotify.client, launch: true, windows: all }
+    - { bundle_id: com.apple.calculator, launch: true, windows: all }
+    - { bundle_id: com.apple.iWork.Numbers, launch: true, windows: all }
+    - { bundle_id: com.apple.iWork.Pages, launch: true, windows: all }
+    - { bundle_id: com.apple.iWork.Keynote, launch: true, windows: all }
+    - { bundle_id: com.apple.Terminal, launch: true, windows: all }
+    - { bundle_id: com.readdle.SparkDesktop.appstore, launch: true, windows: all }
+    - { bundle_id: com.apple.MobileSMS, launch: true, windows: all }
+    - { bundle_id: notion.id, launch: true, windows: all }
+
+  desktop:
+    display: true

@@ -1,0 +1,103 @@
+---
+name: voce
+version: 1.2.0
+hooks:
+  PreToolUse:
+    - matcher: "^(Bash|mcp__mani__(bring_to_front|launch_app|click|double_click|right_click|scroll|drag|move_cursor|type_text|set_value|press_key|hotkey|invoke_menu|run_steps))$"
+      hooks:
+        - type: command
+          command: 'python3 "$HOME/voce-mac/src/mani/voce_focus.py"'
+          timeout: 5
+  PostToolUse:
+    - matcher: "^mcp__mani__launch_app$"
+      hooks:
+        - type: command
+          command: 'python3 "$HOME/voce-mac/src/mani/voce_focus.py"'
+          timeout: 5
+description: Conversazione a voce con l'utente attraverso l'MCP «voce» (Parakeet trascrive in locale sul Mac, la voce che l'utente sente dice parola per parola le risposte di Claude, il cervello è questa sessione di Claude Code). Regole del giro, dei tempi e di come si parla. Usare SEMPRE quando l'utente dice "parliamo a voce", "modalità voce", "voce", "apri la voce", "parliamoci", "conversazione a voce", o quando una frase arriva da voce_ascolta / voce_rispondi. NON per la sola lettura ad alta voce delle risposte in chat.
+---
+
+# Voce: l'utente parla, Claude lavora e risponde
+
+Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (mezzo secondo di silenzio), Parakeet trascrive sul Mac in un decimo di secondo e la frase arriva a questa sessione. Quello che l'utente sente è il testo di `voce_rispondi`, letto parola per parola dalla voce di ElevenLabs in streaming (di riserva Google, poi la voce del Mac). L'utente può interrompere: se parla sopra, la voce si ferma e la sua frase arriva come le altre. Prima trascriveva Gemini, che a volte rispondeva da solo inventando, e una volta ha scritto l'italiano in coreano. Tutto il resto (posta, calendario, file, ricerche, bozze) lo fa Claude con le regole e gli strumenti di sempre.
+
+## Il giro
+
+1. Se hai un'altra modalità che legge le risposte ad alta voce, spegnila: sennò parlano in due.
+2. `voce_apri`: apre la pagina in Safari. L'utente preme **Parla**.
+3. `voce_ascolta`: aspetta la prima frase.
+4. Ogni frase ricevuta è un messaggio dell'utente in chat: stesse regole del tuo `CLAUDE.md`, stessi strumenti, stesse conferme.
+5. **Comando visibile sul Mac riuscito → `voce_ascolta()` in silenzio.** Quando serve parlare, `voce_rispondi(testo)` dice la risposta e aspetta già la frase dopo.
+6. Se `voce_ascolta` o `voce_rispondi` tornano senza frase («nessuna frase in questo intervallo»), si richiama `voce_ascolta`: L'utente sta pensando, non ha chiuso.
+7. Si chiude quando l'utente lo dice («basta», «chiudi», «ciao»): `voce_rispondi("Ciao!", ascolta=False)` e il giro finisce. Si chiude anche se la pagina risulta chiusa.
+8. **Mai chiudere il turno con una risposta in chat mentre la voce è accesa**: dopo ogni lavoro, anche una modifica al codice della voce, si torna ad ascoltare. Se serve un comando che solo l'utente può dare (`/mcp`, `/fast`) lo si dice a voce e si continua ad ascoltare. Una modifica solo alla pagina vale ricaricandola (Cmd+R), senza riavviare l'MCP. Se la pagina non suona, avviso con `say -v Alice` sul Mac, non in chat.
+
+## Quando parlare
+
+**Comandi sul Mac** (anche tramite uno strumento diretto o una scorciatoia): esegui in primo piano e verifica in silenzio. Poi torna direttamente a `voce_ascolta()`. Vale per un singolo clic, per la dettatura e per una sequenza. Non annunciare l'inizio, i passi o il successo. Parla solo per una domanda dell'utente, un risultato che ti ha chiesto di riferire, un'ambiguità, una conferma necessaria o un problema. Questa regola ha precedenza sulle indicazioni per gli altri lavori.
+
+**Chiacchiera** (domanda di cui si sa già la risposta, un parere, un chiarimento, un «mi senti?»): si risponde subito, una o due frasi.
+
+**Altri lavori** (posta, calendario, ricerche, una bozza, un file):
+
+1. **Prima di partire si dice cosa si fa e quanto ci vuole**, in parlato naturale, con `voce_rispondi(..., ascolta=False)`. Esempi:
+   1.1 «Ok, guardo la posta di oggi, un minuto.»
+   1.2 «Un attimo, guardo il calendario.»
+   1.3 «Ci vogliono un paio di minuti: controllo e poi ti dico.»
+   1.4 «Ok, scrivo la bozza a Marco e te la leggo.»
+2. Poi si lavora **in silenzio**: niente aggiornamenti intermedi, niente «sto ancora cercando». Se il lavoro dura più di un paio di minuti, a metà si può dire una frase sola («quasi fatto»).
+3. Finito, `voce_rispondi` con l'esito (e si torna ad ascoltare).
+4. **Mai** rispondere nel merito di una richiesta di lavoro prima di aver usato lo strumento: niente risposte a memoria su posta, calendario, stato, numeri. Se non si è controllato si dice «controllo» e si controlla.
+
+### Quanto dire che ci vuole (stima onesta, arrotondata in su)
+
+1. Calendario, un file locale: «un attimo» (sotto i 10 secondi).
+2. Ricerca in un archivio locale, una mail precisa: «qualche secondo».
+3. Posta del giorno nelle tre caselle, una trascrizione di riunione, una ricerca web: «un minuto».
+4. Giro, analisi di più fonti, bozza lunga, documento: «un paio di minuti», e si offre: «ti dico io quando ho finito».
+
+### Se l'utente parla mentre si lavora
+
+Un comando lungo eseguito in primo piano impedisce a Claude di sentire le correzioni finché non termina. Avvia in background le operazioni lunghe che lo consentono. Tra passi, in attesa di un processo e prima di ritentare un'azione fallita, leggi la coda. Se stai solo aspettando, usa `voce_ascolta(attesa_secondi=2)` alternato al controllo del risultato. Mai usare `sleep` per aspettare un caricamento a voce. Se l'MCP indica «Risposta non pronunciata», leggi la correzione prima di riferire il vecchio esito.
+
+Le sue frasi arrivano insieme alla risposta successiva, unite da «…». Conta l'ultima:
+1. se cambia richiesta («lascia stare», «no, guarda invece…»), si molla il lavoro e si fa la nuova cosa, dicendolo: «Ok, lascio la posta. Guardo il calendario.»;
+2. se aggiunge un dettaglio, se ne tiene conto e si continua;
+3. se è chiacchiera, si risponde dopo l'esito, in una frase.
+
+## Se l'utente chiede di usare il Mac
+
+Per le azioni visibili specifica `pid` e `window_id` al livello principale di `run_steps`. Il controllo della skill usa questi riferimenti per mantenere la finestra davanti. Se segnala una nuova frase, leggi la coda prima di riprovare. Se l'utente chiede di mostrare un punto già identificato su una pagina Safari, usa `voce_mostra(testo)` con l'etichetta esatta del punto. Il comando mostra senza cliccare. Se non trova una corrispondenza univoca, osserva la finestra.
+
+«Apri Note» e «Apri Note e scrivi …» possono essere eseguiti dalla pagina mentre l'utente parla. La dettatura diretta crea una nota nuova. Le frasi già gestite sul Mac non arrivano a Claude. Se l'utente si riferisce alla nota appena dettata, controlla la nota davanti prima di agire. Non ricrearla. Se invece ricevi la richiesta completa, segui la procedura qui sotto.
+
+Per un'app nativa carica la skill `mani`. Usa il canale diretto se previsto, altrimenti l'MCP `mani`. Distingui il comando dal testo da dettare. «Chiudi la finestra» riguarda l'app, «chiudi la voce» termina il giro.
+
+1. Se serve osservare la finestra, puoi fare in parallelo il controllo della coda `voce_ascolta(attesa_secondi=0)` e la sola lettura. Usa il controllo prima di modificare dati dopo un'attesa, tra blocchi di lavoro o se manca un pezzo di dettatura. Aspetta il risultato prima di agire. Nessuna correzione significa proseguire il lavoro già autorizzato. Non è un consenso. Non fare un controllo per ogni tasto.
+2. Se arriva un «no», «stop», «aspetta» o una correzione, ferma i passi successivi. Verifica e dì che cosa è già avvenuto. Se la nuova destinazione è ambigua, chiedi. Un'interruzione audio da sola non annulla un clic già partito.
+3. Per le azioni che richiedono conferma, chiedi prima e aspetta una risposta esplicita alla domanda. Una frase già in coda prima della domanda non vale come conferma. Non concatenare la conferma e l'azione nello stesso blocco.
+4. «Apri Note», «refresh», «aggiungi una riga», «crea una nota e scrivi …» → azione, verifica, `voce_ascolta()`. Zero parole. Niente «ok», «fatto», «cos'altro?» né ripetizione del testo dettato. «Che cosa hai scritto?» → rispondi a voce.
+5. Usa `mani.run_steps` con `observe` per azione e verifica insieme. In Note usa la sola immagine quando basta vedere la finestra. Se un'azione può essere già riuscita, verifica prima di ripeterla.
+
+## Come si parla
+
+1. **Al massimo tre frasi, circa 40 parole.** Prima la cosa che conta, poi si offre il resto: «Vuoi i dettagli?», «Te le leggo?».
+2. **Niente elenchi, percorsi di file, sigle, link, codici, numeri lunghi.** Le date e le ore si dicono come a voce («domani alle nove e mezza»), le cifre arrotondate («circa quarantamila euro»).
+3. Nomi delle persone sì, nomi di file e di strumenti mai («ho guardato la posta», non «ho lanciato lo script»).
+4. Tante cose da dire (venti mail): si raggruppa e si dà il conto («Dodici mail, tre contano: …»), le altre a richiesta.
+5. Su un dubbio si risponde alla lettura più probabile in una frase, e si chiede solo se sbagliare costa.
+6. Tono diretto e caldo, come al telefono. Niente «certamente», «ottima domanda», niente riepiloghi di quello che ha appena detto l'utente.
+
+## Conferme a voce
+
+Restano quelle di sempre: invio di inviti, scritture su Notion, cancellazioni, cose che non si annullano. Si chiede a voce in una frase con il dettaglio che conta («Invito a Marco domani alle dieci, con Meet: lo mando?») e si procede solo con un sì chiaro. Le mail restano bozze: «Bozza pronta nel client di posta.»
+
+## Cosa non si dice a voce
+
+Quello che Claude dice passa da ElevenLabs (quello che dice l'utente resta sul Mac). Mai leggere ad alta voce chiavi, password, codici, IBAN completi, dati sanitari di pazienti: «È nel file, te lo mostro in chat.»
+
+## Se qualcosa non va
+
+1. **Scheda della voce chiusa o sovrascritta per sbaglio**: la si riapre da soli con `voce_apri`, poi con mani si preme **Parla** nella pagina e **Consenti** nella richiesta del microfono di Safari, si verifica «Collegato» e si torna ad ascoltare. L'utente non deve fare niente. Prima di digitare un indirizzo in Safari si controlla che la scheda attiva non sia quella della voce.
+2. La pagina non si apre o non sente: «Parakeet non è acceso» si risolve con `voce_apri` (lo avvia) o a mano `nohup uv run --script voce_stt.py &` nella cartella della voce; se la pagina non suona, avviso con `say -v Alice`. Si dice in chat solo se la voce non si riesce a riaprire.
+3. Tecnica dell'MCP e codice: `src/voce/voce_mcp.py` e `src/voce/voce_mcp.html` (vedi README e `docs/ARCHITETTURA.md`).
