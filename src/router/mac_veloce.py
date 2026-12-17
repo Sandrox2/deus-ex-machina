@@ -173,9 +173,32 @@ def app_davanti():
         return "sconosciuta"
 
 
+def decidi_sequenza(parti, davanti):
+    """Ogni comando si decide da solo e tutti insieme. Uno solo incerto e l'intera frase va a Claude."""
+    esiti = [None] * len(parti)
+
+    def uno(i):
+        try:
+            passo = regola(parti[i])
+            esiti[i] = {"passi": [passo]} if passo else decidi_jev(parti[i], davanti)
+        except Exception:
+            esiti[i] = None
+    fili = [threading.Thread(target=uno, args=(i,), daemon=True) for i in range(len(parti))]
+    for f in fili:
+        f.start()
+    for f in fili:
+        f.join(1.6)
+    if not all(esiti):
+        return {"passi": [{"azione": "nessuna"}], "da": "jev"}
+    return {"passi": [p for e in esiti for p in e["passi"]], "da": "jev"}
+
+
 def decidi(frase):
     """Jev e Gemini partono insieme. Vince Jev se è sicuro, altrimenti si aspetta Gemini."""
     davanti = app_davanti()
+    parti = clausole(frase)
+    if parti:
+        return decidi_sequenza(parti, davanti)
     if SOLO_JEV:
         return decidi_jev(frase, davanti) or {"passi": [{"azione": "nessuna"}], "da": "jev"}
     esiti = {}
@@ -430,11 +453,27 @@ def _norma(testo):
     return " ".join(re.sub(r"[^\w\s]", " ", testo.casefold()).split())
 
 
+VERBI = r"(?:apri\w*|abri|chiudi\w*|vai|torna|portami|porta|metti|mostrami|scorri|scrolla|alza|abbassa|passa)"
+
+
+def clausole(testo):
+    """«Porta Safari davanti e apri YouTube»: due o tre comandi brevi, ognuno con il suo verbo. Altrimenti None.
+    A Claude un comando così costa una ventina di secondi, qui meno di due."""
+    frase = _norma(nl.CORTESE.sub("", testo))
+    parti = re.split(r" (?:e poi|poi|e) (?=" + VERBI + r"\b)", frase)
+    inizio = r"(?:(?:ok|okay|allora|ora|adesso|dai) )*" + VERBI + r"\b"
+    if not 2 <= len(parti) <= 3 or any(len(p.split()) > 6 or not re.match(inizio, p) for p in parti):
+        return None
+    return parti
+
+
 def percorso(testo):
     """Classificazione locale conservativa, senza leggere lo schermo o inviare testo."""
     frase = _norma(testo)
     if not frase or re.search(r"\b(non|no|annulla|aspetta|fermati|stop|basta|lascia stare)\b", frase):
         return "claude"
+    if clausole(testo):
+        return "modello"
     if re.match(r"^(?:(?:ok|sì|si|allora|ma|e|quindi|ora|adesso) )*"
                 r"(?:come|chi|che|cosa|perché|perche|quando|quanto|dove|quale|quali|cos è|"
                 r"dimmi|raccontami|spiega\w*|analizza|confronta|verifica|scrivi\w*|leggi\w*|"
@@ -524,7 +563,8 @@ def _decidi_presto(frase, giro):
     valida = voce is not None and time.monotonic() - voce[0] <= DURATA_ANTICIPO
     evento, risultato = voce[1] if valida else _avvia(frase)
     stato = ("pronta" if evento.is_set() else "in_corso") if valida else "assente"
-    if not evento.wait(ATTESA_JEV if SOLO_JEV else 2.5):
+    # Una sequenza decide più comandi insieme: mezzo secondo in più costa meno dei venti di Claude.
+    if not evento.wait((ATTESA_JEV + (0.6 if clausole(frase) else 0)) if SOLO_JEV else 2.5):
         raise TimeoutError("router")
     if "errore" in risultato:
         raise risultato["errore"]

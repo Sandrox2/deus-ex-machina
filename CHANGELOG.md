@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.4.1 · 17 December 2026
+
+- Run short compound commands on the fast path. *“Porta Safari in primo piano e apri YouTube”* used to go to Claude and took about twenty seconds. The router now splits two or three short commands, decides them in parallel in about 0.4 seconds and runs them in order. If one part is uncertain nothing runs and Claude gets the whole phrase.
+
 ## 0.4.0 · 17 December 2026
 
 - One switch, always in the capsule: it turns Voce and Mani on and off together. Off stops listening and speech and makes Mani refuse every action on the Mac, at once and without disconnecting any Claude session. Control + Option + Space and the menu flip the same switch.

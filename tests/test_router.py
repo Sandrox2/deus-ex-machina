@@ -14,6 +14,7 @@ import mac_veloce as r
 
 OPEN = {"passi": [{"azione": "apri_app", "app": "safari"}], "da": "jev"}
 REQUEST = "Fammi vedere Safari"
+DECIDE = r.decidi
 
 
 class Router(unittest.TestCase):
@@ -30,6 +31,30 @@ class Router(unittest.TestCase):
             self.assertFalse(r.prova(phrase, "1")["gestita"])
         self.model.assert_not_called()
         self.action.assert_not_called()
+
+    def test_sequence(self):
+        self.assertEqual(r.clausole("Porta Safari in primo piano e apri YouTube."),
+                         ["porta safari in primo piano", "apri youtube"])
+        self.assertEqual(len(r.clausole("Ok, apri Safari, poi vai su YouTube e poi alza il volume")), 3)
+        for phrase in ("Apri Safari e Note", "Apri Safari e dimmi cosa vedi", "Apri Safari",
+                       "Apri il report di ieri sera che mi ha mandato Marco e chiudi Safari",
+                       "Apri Safari e apri Note e apri Musica e apri Finder"):
+            self.assertIsNone(r.clausole(phrase), phrase)
+        self.assertEqual(r.percorso("Porta Safari in primo piano e apri YouTube"), "modello")
+        self.assertEqual(r.percorso("Apri Safari e non aprire YouTube"), "claude")
+        self.model.side_effect = DECIDE   # the real decision, with Jev mocked below
+        site = {"passi": [{"azione": "vai_sito", "sito": "youtube"}], "da": "jev"}
+        with patch.object(r, "app_davanti", return_value="Finder"), \
+             patch.object(r, "decidi_jev", side_effect=lambda f, d: site if "youtube" in f else OPEN):
+            with patch.object(r.time, "sleep"):
+                self.assertTrue(r.prova("Porta Safari in primo piano e apri YouTube", "7")["gestita"])
+            self.assertEqual([c.args[0] for c in self.action.call_args_list],
+                             [{"azione": "apri_app", "app": "safari"}, {"azione": "vai_sito", "sito": "youtube"}])
+            self.action.reset_mock()
+        with patch.object(r, "app_davanti", return_value="Finder"), \
+             patch.object(r, "decidi_jev", side_effect=lambda f, d: None if "youtube" in f else OPEN):
+            self.assertFalse(r.prova("Porta Safari in primo piano e apri YouTube", "8")["gestita"])
+            self.action.assert_not_called()   # one uncertain command: nothing runs, Claude gets the whole phrase
 
     def test_local(self):
         r.anticipa("Apri Safari", "2")
