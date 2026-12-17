@@ -16,6 +16,8 @@ from pathlib import Path
 from google import genai
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # config.py sta in src/
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "eyes"))  # capitolo «occhi»
+import occhi
 import config
 from config import NOME
 from revision import revision
@@ -96,7 +98,7 @@ def sintesi(testo: str) -> bytes:
                                                       "Content-Type": "application/json", "Accept": "audio/mpeg"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.read()
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
 
 CARTELLA = Path(__file__).parent  # capitolo «voce»: qui sta la pagina HTML
 ORECCHIE = CARTELLA.parent / "ears"  # chapter «ears»: voce_stt.py
@@ -121,6 +123,7 @@ STRUMENTO = {
 richieste: "queue.Queue[str]" = queue.Queue()   # dalla pagina a Claude
 risposte: "queue.Queue[tuple[str, bool]]" = queue.Queue()  # da Claude alla pagina: (testo, sta ancora lavorando)
 avviato = threading.Event()
+ultima_scena = None  # che cosa c'era sullo schermo quando è arrivata l'ultima frase: mai nei registri
 ultima_pagina = 0.0
 ultimo_comando = 0.0
 
@@ -156,6 +159,36 @@ def registra(evento: str, testo: str = "") -> None:
         pass
 
 
+def guarda_per_la_frase():
+    """La scena si raccoglie mentre la frase è in coda: quando Claude la legge è già pronta."""
+    global ultima_scena
+    scena = {"t": time.monotonic(), "pronta": threading.Event(), "testo": ""}
+
+    def lavora():
+        try:
+            scena["testo"] = occhi.descrivi(occhi.scena())
+        except Exception as ex:
+            registra("occhi_ko", type(ex).__name__)
+        registra("scena", f"{time.monotonic() - scena['t']:.2f}s {'ok' if scena['testo'] else 'vuota'}")
+        scena["pronta"].set()
+    ultima_scena = scena
+    threading.Thread(target=lavora, daemon=True).start()
+
+
+async def scena_della_frase() -> str:
+    scena = ultima_scena
+    if scena is None:
+        return ""
+    scadenza = time.monotonic() + 0.6
+    while not scena["pronta"].is_set() and time.monotonic() < scadenza:
+        await asyncio.sleep(0.02)
+    if not scena["testo"]:
+        return ""
+    eta = time.monotonic() - scena["t"]
+    quando = f"di {round(eta)} secondi fa, quando ha parlato" if eta > 15 else "mentre parlava"
+    return f"\n[Scena {quando}: {scena['testo']}]"
+
+
 async def prendi_frasi(attesa: float) -> "str | None":
     """Un ascolto annullato non deve restare in un thread a prendere la frase successiva."""
     scadenza = time.monotonic() + attesa
@@ -175,7 +208,7 @@ async def prendi_frasi(attesa: float) -> "str | None":
             break
     testo = " … ".join(f for f in frasi if f)
     registra("ascolto_preso", testo)
-    return testo
+    return testo + await scena_della_frase()
 
 
 def nuova_sessione() -> dict:
@@ -292,6 +325,7 @@ class Gestore(BaseHTTPRequestHandler):
                     return
                 ultimo_comando = time.monotonic()
                 richieste.put(testo.strip())
+                guarda_per_la_frase()
                 registra("frase_arrivata", testo.strip())
                 self._json({"ok": True})
             else:
@@ -314,6 +348,10 @@ def avvia_pagina():
 mcp = FastMCP("voce", instructions=(
     f"Modalità conversazione a voce con {NOME}. Regole complete nella skill «voce»: caricala prima di iniziare. "
     "Quando chiede di parlare a voce: voce_apri, poi voce_ascolta. "
+    "Ogni frase arriva con una riga [Scena …]: è ciò che c'era sullo schermo mentre parlava (app davanti, "
+    "finestra, elemento a fuoco, selezione, scheda di Safari). Parti da lì invece di guardare prima, e usala "
+    "per capire «questo», «qui», «questa pagina». Prima di dire che un'azione è riuscita chiama voce_guarda: "
+    "mai riferire un esito che non hai visto. "
     f"Ogni frase ricevuta vale come un messaggio di {NOME} in chat. "
     "Comandi sul Mac, anche con strumenti diretti: esegui in silenzio, verifica, poi chiama direttamente "
     "voce_ascolta() senza annuncio né conferma di riuscita. Non dire «fatto» né chiedere cosa fare dopo. "
@@ -375,6 +413,28 @@ async def voce_apri() -> str:
     avvia_orecchie()
     avvia_pagina()
     return await asyncio.to_thread(apri_interfaccia) + " Ora chiama voce_ascolta."
+
+
+@mcp.tool()
+async def voce_guarda(immagine: bool = False):
+    """Gli occhi: che cosa c'è adesso sullo schermo (app davanti, finestra, elemento a fuoco, selezione,
+    scheda di Safari, finestre visibili), in due decimi di secondo. Usalo per verificare un'azione appena
+    fatta prima di riferirne l'esito, o quando la scena arrivata con la frase non basta più. Con
+    immagine=True aggiunge l'immagine della finestra davanti: solo se serve leggere o riconoscere qualcosa
+    che l'elenco non dice."""
+    testo = "Scena adesso: " + (occhi.descrivi(await asyncio.to_thread(occhi.scena)) or "non riesco a leggere lo schermo.")
+    if not immagine:
+        return testo
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="voce-occhi-") as cartella:
+        foto = Path(cartella) / "finestra.jpg"
+        try:
+            presa = await asyncio.to_thread(occhi.fotografa, foto)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            presa = False
+        if not presa:
+            return testo + " Immagine non disponibile."
+        return [testo, Image(data=foto.read_bytes(), format="jpeg")]
 
 
 NESSUNA = "Nessuna frase in questo intervallo. Chiama voce_ascolta per continuare ad ascoltare."
