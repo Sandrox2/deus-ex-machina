@@ -6,6 +6,7 @@ work=$(mktemp -d "$PWD/build/Voce.XXXXXXXX")
 app="$work/Voce.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp macos/Voce/Info.plist "$app/Contents/Info.plist"
+cp macos/Voce/Bridge.js "$app/Contents/Resources/"
 /usr/bin/plutil -lint "$app/Contents/Info.plist"
 swiftc -O -target arm64-apple-macos12.0 -module-cache-path "$PWD/build/Modules" \
     macos/Voce/*.swift -o "$app/Contents/MacOS/Voce"
