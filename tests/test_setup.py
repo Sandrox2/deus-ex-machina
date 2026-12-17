@@ -16,7 +16,7 @@ class Install(unittest.TestCase):
         target = Path(self.enterContext(tempfile.TemporaryDirectory())) / "Mac di prova"
         target.mkdir()
         for folder in ("config", "skills"):
-            shutil.copytree(ROOT / folder, target / folder, ignore=shutil.ignore_patterns("config.json"))
+            shutil.copytree(ROOT / folder, target / folder, symlinks=True, ignore=shutil.ignore_patterns("config.json"))
         script = target / "scripts/setup.py"
         script.parent.mkdir()
         shutil.copyfile(ROOT / "scripts/setup.py", script)
@@ -39,7 +39,8 @@ class Install(unittest.TestCase):
             self.assertEqual(list(s.issues()), [])
             self.assertEqual((s.HOME / ".config/deus-ex-machina/.env").stat().st_mode & 0o777, 0o600)
             hook = (s.SKILLS / "voce/SKILL.md").read_text().split("command: '")[1].split("'\n")[0]
-            self.assertEqual(shlex.split(hook.replace("''", "'")), ["python3", str(s.ROOT / "src/hands/voce_focus.py")])
+            self.assertEqual(shlex.split(hook), ["python3", "$HOME/.claude/skills/voce/voce_focus.py"])
+            self.assertEqual((s.SKILLS / "voce/voce_focus.py").resolve(), s.ROOT / "src/hands/voce_focus.py")
 
     def test_protect_existing(self):
         s = self.setup

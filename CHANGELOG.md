@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.3.0 · 17 December 2026
+
+- Launch Claude in a verified new Terminal tab and start listening when services are ready.
+- Capture, play and interrupt audio natively without opening a browser or transcript window. The desktop detector uses an adaptive amplitude threshold. Safari retains Silero.
+- Recognize greetings as microphone checks. Provide a playback test and show delayed requests.
+- Use one source checkout for the app, both MCP integrations and both skills. Show the installed Git revision and verify the release against GitHub.
+
 ## 0.2.0 · 17 December 2026
 
 - [Voce for macOS](docs/MAC.md) adds a draggable microphone capsule, live input levels, a transcript window and a global Control + Option + Space shortcut.
