@@ -20,6 +20,20 @@ import AVFoundation
     // emergency stop, in the menu. While the file exists the Mani bridge refuses every action (src/hands/mani_mcp.py).
     var handsOn: Bool { !FileManager.default.fileExists(atPath: handsOff.path) }
     @objc func toggleHands() { hands(!handsOn); render() }
+    @objc func chooseLanguage(_ sender: NSMenuItem) {
+        guard let code = sender.representedObject as? String else { return }
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:8771/lingua")!, timeoutInterval: 2)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["lingua": code])
+        language = code
+        render()
+        Task { @MainActor in
+            _ = try? await session.data(for: request)
+            Trace.write("language " + code)
+            check()
+        }
+    }
     let handsOff = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cua-driver/mani.off")
     func hands(_ on: Bool) {
         if on { try? FileManager.default.removeItem(at: handsOff) }
@@ -47,6 +61,15 @@ import AVFoundation
     let anywayItem = NSMenuItem(title: "Ascolta comunque", action: #selector(listenAnyway), keyEquivalent: "")
     let infoItem = NSMenuItem(title: "Connessione…", action: nil, keyEquivalent: "")
     let startup = NSMenuItem(title: "Avvia assistente (Claude Code)", action: #selector(startAssistant), keyEquivalent: "")
+    // Which engine transcribes depends on the language: fixed Italian or English waits about half a second for a model
+    // that accepts a language, Automatic is Parakeet alone in a tenth of a second. The ears own the choice.
+    let languageItems: [(String, NSMenuItem)] = [("it", "Italiano"), ("auto", "Automatica · più veloce"), ("en", "English")].map {
+        let row = NSMenuItem(title: $0.1, action: #selector(chooseLanguage(_:)), keyEquivalent: "")
+        row.representedObject = $0.0
+        return ($0.0, row)
+    }
+    var language = ""
+    var languages: [String] = []
     let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 1.5
@@ -95,6 +118,12 @@ import AVFoundation
         handsItem.target = self
         handsItem.toolTip = "Blocco d’emergenza: senza la spunta Claude non può agire sul Mac, in nessuna sessione."
         menu.addItem(handsItem)
+        let languageMenu = NSMenu()
+        languageMenu.autoenablesItems = false
+        for (_, row) in languageItems { row.target = self; languageMenu.addItem(row) }
+        let languageRow = NSMenuItem(title: "Lingua", action: nil, keyEquivalent: "")
+        languageRow.submenu = languageMenu
+        menu.addItem(languageRow)
         let keys = NSMenuItem(title: shortcut?.registered == true ? "Scorciatoia    ⌃⌥Spazio" : "⌃⌥Spazio non disponibile", action: nil, keyEquivalent: "")
         keys.isEnabled = false
         menu.addItem(keys)
@@ -263,6 +292,8 @@ import AVFoundation
             }
             let online = q?["in_attesa"] is Int && q?["attiva"] is Bool
             modelFailed = s?["errore"] as? Bool == true
+            if let chosen = s?["lingua"] as? String { language = chosen }
+            languages = s?["lingue"] as? [String] ?? []
             failures = online ? 0 : failures + 1
             let handover = q?["passaggio"] as? Bool == true
             if handover && state.assistant != nil && (q?["claude"] as? Int) != state.assistant { Trace.write("voice moved to another session") }
@@ -398,6 +429,10 @@ import AVFoundation
         infoItem.title = label
         micItem.title = state.wantsMic ? "Spegni Voce" : "Accendi Voce"
         handsItem.state = handsOn ? .on : .off
+        for (code, row) in languageItems {
+            row.state = code == language ? .on : .off
+            row.isEnabled = languages.contains(code)
+        }
         micItem.state = state.wantsMic ? .on : .off
         anywayItem.isHidden = !(state.wantsMic && state.blocked)
         anywayItem.title = caller.isEmpty ? "Ascolta comunque" : "Ascolta comunque (microfono usato da \(caller))"

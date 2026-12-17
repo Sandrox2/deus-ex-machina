@@ -67,24 +67,31 @@ The check requests MCP initialization and tool discovery. It never clicks, types
 4. Ask *“Che cosa puoi fare?”*. During playback, say *“Aspetta”*. The audio should stop. A Mac action already in progress may still finish.
 5. Use the capsule switch or press **Chiudi** on the microphone page to stop listening. Exit Claude Code when done. To stop the Mani daemon itself, run `src/hands/cua-mani off`.
 
-## Choose where your voice is transcribed
+## Choose the language and who transcribes
 
-Set `trascrizione` in `config/config.json`.
+Each finished phrase is transcribed by one engine, never two in a row. Which one depends on the language, chosen from **Lingua** in the Voce menu and kept across restarts. `lingua` in `config/config.json` sets the first value.
 
-| Value | Where | Key in the env file | What you get |
+| Language | Engine | Time a phrase | Notes |
 |---|---|---|---|
-| `"locale"` (default) | Parakeet on your Mac, Whisper for short phrases | none | Audio stays on the Mac. Needs Apple Silicon and about 2.5 GB of models. |
-| `"elevenlabs"` | ElevenLabs Scribe | `ELEVENLABS_API_KEY`, the one used for the voice | Fewer mistakes on short phrases and names. About 0.5 s a phrase. |
-| `"openai"` | OpenAI transcription | `OPENAI_API_KEY` | Any OpenAI-compatible service through `trascrizione_indirizzo`. |
-| `"groq"` | Groq, Whisper large v3 turbo | `GROQ_API_KEY` | Same interface as OpenAI. |
+| **Automatica** (`"auto"`, default) | Parakeet on your Mac | about 0.1 s | Detects the language by itself and sometimes picks English on very short Italian phrases. It cannot be forced to a language. |
+| **Italiano** (`"it"`), **English** (`"en"`) | the `trascrizione` engine, with the language fixed | about 0.5 s | `"locale"` (default) is Whisper on your Mac. A cloud service is more accurate. |
 
-`"seconda_lettura": false` turns off the Whisper second reading in local mode: Parakeet alone answers in about 0.1 s and makes more language mistakes on very short phrases, which the voice skill asks Claude to read by ear. `trascrizione_modello` overrides the model. `parole` lists names and acronyms you say often, up to 100: the cloud service receives them as vocabulary, local Whisper only the first four because a longer prompt made it worse. On 54 short synthetic phrases in Italian ElevenLabs got 40 right with the vocabulary, local transcription 21 to 24. Real voices will differ.
+`trascrizione` chooses the engine for a fixed language:
 
-With a cloud service Parakeet is not loaded at all, the words do not appear in the capsule while you speak, and the router decides only on the finished phrase. `"parakeet_di_riserva": true` keeps Parakeet as well on Apple Silicon. Then Mac commands run on Parakeet's words in about 0.1 s, with the router's choice already prepared while you spoke, and only phrases for Claude wait for the cloud. Parakeet also writes the live caption and transcribes when the service does not answer. `python3 scripts/setup.py --check` reports a missing key.
+| Value | Where | Key in the env file |
+|---|---|---|
+| `"locale"` (default) | Whisper on your Mac (`brew install whisper-cpp` and the model in `whisper_modello`) | none |
+| `"elevenlabs"` | ElevenLabs Scribe | `ELEVENLABS_API_KEY`, the one used for the voice |
+| `"openai"` | OpenAI transcription, or any compatible service through `trascrizione_indirizzo` | `OPENAI_API_KEY` |
+| `"groq"` | Groq, Whisper large v3 turbo | `GROQ_API_KEY` |
+
+On 54 short synthetic Italian phrases ElevenLabs with Italian fixed got 40 right, Parakeet 26, Whisper on the Mac 24. Real voices will differ. `parole` lists names and acronyms you say often, up to 100: a cloud service receives them as vocabulary, Whisper only the first four because a longer prompt made it worse.
+
+Parakeet writes the words in the capsule while you speak whatever the language, and transcribes when the chosen engine does not answer. With **Automatica**, `"seconda_lettura": true` (default) lets Whisper reread phrases up to four seconds, which costs half a second. `"parakeet": false` skips Parakeet and MLX entirely, for example on an Intel Mac: then **Automatica** also goes to the cloud service. `python3 scripts/setup.py --check` reports a missing key. `trascrizione_modello` overrides the model.
 
 ## Privacy and permissions
 
-- The microphone page sends audio to the local speech service on `127.0.0.1:8771`. With cloud transcription that service sends each finished phrase, never a partial one, to the chosen provider, with the `parole` list. Whisper is an optional local second reading, in Italian, of phrases up to four seconds and of longer ones that look like another language: Parakeet picks the language by itself and gets it wrong on short phrases. It requires the configured model file and whisper.cpp (`brew install whisper-cpp`). The speech service keeps `whisper-server` loaded on `127.0.0.1:8772`, about 1.7 GB of memory with the large-v3-turbo model, and stops it when it stops. Without the model nothing changes. List names and acronyms you say often under `parole` in `config/config.json` and the second reading spells them correctly.
+- The microphone page sends audio to the local speech service on `127.0.0.1:8771`. With a cloud engine for a fixed language that service sends each finished phrase, never a partial one, to the chosen provider, with the `parole` list. Whisper is an optional local second reading, in Italian, of phrases up to four seconds and of longer ones that look like another language: Parakeet picks the language by itself and gets it wrong on short phrases. It requires the configured model file and whisper.cpp (`brew install whisper-cpp`). The speech service keeps `whisper-server` loaded on `127.0.0.1:8772`, about 1.7 GB of memory with the large-v3-turbo model, and stops it when it stops. Without the model nothing changes. List names and acronyms you say often under `parole` in `config/config.json` and the second reading spells them correctly.
 - A partial transcript can reach Jev before a final phrase matches a local rule. Jev also receives the frontmost app name and configured choices such as page titles and aliases. The optional Gemini router receives text if enabled. Claude handles requests forwarded to the session. ElevenLabs or Gemini TTS receives text to speak.
 - The example manifest includes sensitive apps such as Terminal, Messages and Spark. Review it before starting the driver and remove apps you do not need. Cua restrictions apply to Cua. Direct AppleScript and macOS commands use separate OS permissions. Skill instructions about confirmations and read-only access are behavioral rules.
 - The local log `data/voce_registro.jsonl` can contain transcripts and replies. The latency report prints aggregate timings. Keep raw logs private. Configuration and data files are ignored by Git.
