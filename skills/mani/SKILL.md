@@ -12,7 +12,7 @@ Se c'è uno strumento diretto si usa quello, non i clic: posta e calendario con 
 
 ## Comandi a voce
 
-**Esegui in primo piano e in silenzio** (è il caso 1 di «Davanti o in background»). Dopo il successo verificato chiama direttamente `voce_ascolta()`. Nessun «fatto», annuncio, ripetizione del testo o domanda di cortesia. Rispondi alle domande, segnala impedimenti e chiedi le conferme necessarie. Se l'utente tocca mouse o tastiera mentre lavori, fermati e chiedi.
+**Esegui in primo piano e in silenzio**: a voce la finestra su cui lavori va davanti subito (caso 1 di «Davanti o in background»). Dopo il successo verificato chiama direttamente `voce_ascolta()`. Nessun «fatto», annuncio, ripetizione del testo o domanda di cortesia. Rispondi alle domande, segnala impedimenti e chiedi le conferme necessarie. Se l'utente tocca mouse o tastiera mentre lavori, fermati e chiedi.
 
 ### Navigazione rapida
 
@@ -44,14 +44,13 @@ Per salvare in TextEdit italiano usa `invoke_menu` con `path=["File","Salva"]` e
 
 In modalità voce segui «Se l'utente chiede di usare il Mac» nella skill `voce`. Controlla le correzioni in coda prima delle modifiche dopo un'attesa. Tieni brevi le sequenze di azioni per poterti fermare.
 
-## Davanti o in background: decide chi ha chiesto cosa
+## Davanti o in background: decide se stiamo parlando
 
-1. **L'utente ha chiesto di vedere qualcosa** («apri», «mostrami», «portami su», un comando a voce): primo piano, la finestra davanti e visibile. È il risultato che vuole.
-2. **Claude lavora per conto suo mentre l'utente fa altro** (leggere un portale, compilare, controllare): background. Niente puntatore spostato, niente finestra portata davanti, niente focus rubato.
+1. **Stiamo parlando a voce** (la richiesta è arrivata da `voce_ascolta` o `voce_rispondi`): la finestra o la scheda su cui lavori va subito in primo piano, prima di agire, e ci resta. L'utente guarda mentre parla. Passi con `delivery_mode:"foreground"`, `bring_to_front` verificato, pagine aperte con `open -a`.
+2. **Mani lavora da sola** (sessione scritta, lavoro lasciato andare come leggere un portale): tutto in background. Niente puntatore spostato, niente finestra portata davanti, niente focus rubato: l'utente sta usando il Mac per altro. Si passa al primo piano solo se lo chiede lui («portamela davanti»).
 3. **In background funziona** (provato su Safari con `delivery_mode:"background"`): `click` su un elemento per link, pulsanti e voci di menu, anche a tendina; `set_value` su un campo seguito da `press_key` `return` sullo stesso campo; `scroll` con `by:"page"`; `wait_for`; lettura dell'albero e screenshot di una finestra che non è davanti. Un clic in background non è verificato dal driver: lo dice lo screenshot nell'`observe`.
-4. **Sposta il cursore vero o ruba il focus**: `click` con `x,y`, ogni passo con `delivery_mode:"foreground"`, `bring_to_front`, e dal terminale `open -a` (si usa `open -g -a`). Nel caso 2 sono l'ultima risorsa: prima si cerca l'elemento giusto nell'albero (`AXLink`, `AXButton`, la freccia della riga) e si preme quello.
-5. **Se nel caso 2 serve davvero il primo piano**, si chiede. Senza chiedere solo se l'utente è fermo da più di 20 secondi: `ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print int($NF/1000000000); exit}'`.
-6. **Coordinate**: `x,y` sono pixel dello screenshot appena restituito, non del Mac. Con uno screenshot largo 1000 px il punto (910,545) è quello che si vede lì.
+4. **Sposta il cursore vero o ruba il focus**: `click` con `x,y`, ogni passo con `delivery_mode:"foreground"`, `bring_to_front`, e dal terminale `open -a` (in background si usa `open -g -a`). Nel caso 2 il clic a coordinate è l'ultima risorsa: prima si cerca l'elemento giusto nell'albero (`AXLink`, `AXButton`, la freccia della riga) e si preme quello. Se non c'è altra strada, si chiede.
+5. **Coordinate**: `x,y` sono pixel dello screenshot appena restituito, non del Mac. Con uno screenshot largo 1000 px il punto (910,545) è quello che si vede lì.
 
 ## Siti web e portali con login
 

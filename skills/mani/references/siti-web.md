@@ -4,7 +4,7 @@ Riferimento della skill `mani`, da leggere prima di lavorare su un sito. Provato
 
 ## Metodo
 
-1. **Aprire la pagina senza rubare il focus**: `open -g -a Safari "<url>"` dal terminale apre una scheda nella finestra principale e lascia davanti l'app che l'utente sta usando. Senza `-g` solo se ha chiesto di vederla. Poi `list_windows` con `app:"Safari"` e `on_screen_only:true` per `pid` e `window_id`. Le finestre di Safari con titolo vuoto non si leggono (`ax_unresolved`): non cercare lì.
+1. **Aprire la pagina senza rubare il focus**: `open -g -a Safari "<url>"` dal terminale apre una scheda nella finestra principale e lascia davanti l'app che l'utente sta usando. A voce invece `open -a`, senza `-g`: la scheda va davanti subito. Poi `list_windows` con `app:"Safari"` e `on_screen_only:true` per `pid` e `window_id`. Le finestre di Safari con titolo vuoto non si leggono (`ax_unresolved`): non cercare lì.
 2. **Una scheda sola e propria.** Si lavora nella scheda aperta per il compito; mai Cmd+N, mai la scheda della voce o quelle dell'utente. Non si chiude a metà (un modulo si perde), si chiude a fine lavoro. Un solo agente alla volta sul browser.
 3. **Il login lo fa l'utente**: portare la pagina al pulsante di accesso, premerlo, fermarsi e dire quale metodo è aperto. Mai credenziali, codici o PIN al posto suo. Se compare un captcha o una verifica insolita ci si ferma e si dice.
 4. **Chi è loggato**: quando dice «fatto» rileggere la testata. Nome e organizzazione dicono con quale profilo si opera. Un profilo sbagliato ferma il lavoro lì.
@@ -29,4 +29,4 @@ Riferimento della skill `mani`, da leggere prima di lavorare su un sito. Provato
 
 ## Quale strumento
 
-Pagine dell'utente con login, sola lettura o clic semplici: Mani su Safari, in background. Moduli lunghi da compilare o liste da filtrare con una domanda: uno strumento di automazione del browser, se l'utente ne ha uno configurato, con un agente alla volta. Ricerche web senza login: lo strumento di ricerca dell'utente. Mani non guida Chrome: è fuori dal manifest.
+Pagine dell'utente con login, sola lettura o clic semplici: Mani su Safari, in background se lavora da sola e in primo piano se si sta parlando a voce. Moduli lunghi da compilare o liste da filtrare con una domanda: uno strumento di automazione del browser, se l'utente ne ha uno configurato, con un agente alla volta. Ricerche web senza login: lo strumento di ricerca dell'utente. Mani non guida Chrome: è fuori dal manifest.

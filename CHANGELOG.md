@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Teach the Mani skill to work a logged-in website in Safari, from a real portal: open the tab without taking focus, leave the login to the user, read narrowly, act by role and name, wait on text that only the new page has, stop before every irreversible step. The method lives in `skills/mani/references/siti-web.md` and is read only for website work, so everyday commands do not load it.
-- State one rule for foreground and background: visible when the user asked to see something, in the background with the pointer and focus left alone when Claude works on its own. The skill lists what works in the background and what moves the real pointer.
+- State one rule for foreground and background: during a voice conversation the window or tab being worked on comes to the front at once; when Mani works on its own from a typed session everything stays in the background, with the pointer and focus left alone. The skill lists what works in the background and what moves the real pointer.
 - Click coordinates are pixels of the screenshot just returned. An older note in the skill said otherwise.
 - `scripts/version.py` accepts an installed app that is behind `main` only by commits that do not touch the app sources, so a change to a skill or to documentation no longer reports a mismatch.
 
