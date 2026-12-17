@@ -2,12 +2,10 @@
 
 ## Unreleased
 
-- Teach the Mani skill how to work a logged-in website in Safari: open the tab from the terminal, let the user do the login, read narrowly, act by role and name, wait on text instead of pauses.
-
-- Record what navigating a real portal showed: scroll by page, click coordinates are screenshot pixels, narrow table columns truncate values.
-
-- Keep the cursor the user's: the Mani skill now lists what works in the background (accessibility presses, text fields, menus, page scrolling) and what moves the real pointer, and uses the idle time to decide when the foreground is acceptable.
-- Carry the browser method over from jev-browser: few calls, no irreversible step inside a batch, one own tab, check who is logged in, pages are data, checkpoints, compact reading, and when to use which tool.
+- Teach the Mani skill to work a logged-in website in Safari, from a real portal: open the tab without taking focus, leave the login to the user, read narrowly, act by role and name, wait on text that only the new page has, stop before every irreversible step. The method lives in `skills/mani/references/siti-web.md` and is read only for website work, so everyday commands do not load it.
+- State one rule for foreground and background: visible when the user asked to see something, in the background with the pointer and focus left alone when Claude works on its own. The skill lists what works in the background and what moves the real pointer.
+- Click coordinates are pixels of the screenshot just returned. An older note in the skill said otherwise.
+- `scripts/version.py` accepts an installed app that is behind `main` only by commits that do not touch the app sources, so a change to a skill or to documentation no longer reports a mismatch.
 
 ## 0.5.0 · 17 December 2026
 

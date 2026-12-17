@@ -36,10 +36,22 @@ receipt = root / git("rev-parse", "--git-path", "voce-release.sha256")
 binary = app / "Contents/MacOS/Voce"
 if not receipt.is_file():
     print("No local release receipt. Install via scripts/release-mac.sh from 0.3.1 or later.")
+APP_SOURCES = ["macos", "scripts/build-mac.sh", "scripts/icon.swift"]
+
+
+def app_current():
+    """The installed build is current if nothing it is made from changed since. Skills, services and
+    documentation are read from the checkout at run time and need no reinstall."""
+    if sha == head:
+        return True
+    return subprocess.run(["git", "diff", "--quiet", sha, head, "--", *APP_SOURCES], cwd=root,
+                          capture_output=True).returncode == 0
+
+
 checks = {
     "main checkout": git("branch", "--show-current") == "main",
     "clean checkout": not git("status","--porcelain"),
-    "app revision": head == remote == sha,
+    "app revision": head == remote and app_current(),
     "app signature": info.is_file() and subprocess.run(["codesign","--verify","--strict",str(app)],capture_output=True).returncode == 0,
     "installed binary matches release": receipt.is_file() and binary.is_file()
         and hashlib.sha256(binary.read_bytes()).hexdigest() == receipt.read_text().strip(),
