@@ -113,7 +113,9 @@ final class Capsule: NSPanel {
         case "Microfono spento": title = "In pausa"
         case "In attesa di Parakeet": title = "Parakeet…"
         case "In attesa di Claude Code": title = "Claude Code…"
-        case "Caricamento di Voce…", "Avvio microfono…": title = "Avvio…"
+        case "Caricamento di Voce…", "Avvio microfono…": title = "Microfono…"
+        case "Avvio in Terminale": title = "Terminale…"
+        case "Claude occupato": title = "Claude lavora"
         default: title = label.count > 17 ? "Controlla Voce" : label
         }
         if text.stringValue != title { text.stringValue = title }
@@ -121,9 +123,9 @@ final class Capsule: NSPanel {
         if activity != "input" { meter.samples = [CGFloat](repeating: 0, count: 9) }
         if speaking { meter.samples = [0.05,0.2,0.05,0.8,0.35,0.17,0.6,0.1,0.04] }
         meter.update(activity == "input" ? level : 0, tint)
-        let hint = wantsMic ? "Disattiva microfono" : "Attiva microfono"
+        let hint = wantsMic ? (active ? "Disattiva microfono" : "Annulla avvio") : "Attiva microfono"
         if mute.toolTip != hint {
-            mute.image = NSImage(systemSymbolName: wantsMic ? "mic.fill" : "mic.slash.fill", accessibilityDescription: hint)
+            mute.image = NSImage(systemSymbolName: active ? "mic.fill" : "mic.slash.fill", accessibilityDescription: hint)
             mute.toolTip = hint
             mute.setAccessibilityLabel(hint)
         }

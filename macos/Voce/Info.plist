@@ -13,9 +13,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.0</string>
+	<string>0.3.0</string>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>3</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
 	<key>LSUIElement</key>
@@ -26,7 +26,7 @@
 		<true/>
 	</dict>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Voce avvia Claude Code nel Terminale.</string>
+	<string>Voce apre un nuovo pannello del Terminale per avviare Claude Code.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Voce usa il microfono per trascrivere la tua voce su questo Mac.</string>
 </dict>

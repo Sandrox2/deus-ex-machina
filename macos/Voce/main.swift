@@ -1,12 +1,18 @@
 import Cocoa
-import WebKit
+import AVFoundation
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     var capsule: Capsule!
     var shortcut: Shortcut?
     var amplitude = 0.0
     var window: NSWindow!
-    var web: WKWebView!
+    let history = History()
+    var conversation: Conversation?
+    var activation = 0
+    var queuedAt: Date?
+    var lastFailure: String?
+    var triedRecovery = false
+    var stale = false
     var item: NSStatusItem!
     var timer: Timer?
     var state = Connection()
@@ -18,11 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     var applied = false
     var activity = "off"
     var notice: String?
-    var pageDeadline = Date.distantPast
     let micItem = NSMenuItem(title: "Attiva microfono", action: #selector(toggleMic), keyEquivalent: "m")
     let infoItem = NSMenuItem(title: "Connessione…", action: nil, keyEquivalent: "")
     let startup = NSMenuItem(title: "Avvia assistente (Claude Code)", action: #selector(startAssistant), keyEquivalent: "")
-    let statusLabel = NSTextField(labelWithString: "")
     let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 1.5
@@ -32,31 +36,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }()
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        let cfg = WKWebViewConfiguration()
-        cfg.mediaTypesRequiringUserActionForPlayback = []
-        guard let path = Bundle.main.url(forResource: "Bridge", withExtension: "js"),
-              let js = try? String(contentsOf: path, encoding: .utf8) else { NSApp.terminate(nil); return }
-        cfg.userContentController.add(self, name: "voce")
-        cfg.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        web = WKWebView(frame: .zero, configuration: cfg)
-        web.uiDelegate = self
-        web.navigationDelegate = self
+        state.wantsMic = true
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 620),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "Voce"
         window.minSize = NSSize(width: 350, height: 320)
-        window.contentView = web
+        window.contentView = history
         window.center()
         window.isReleasedWhenClosed = false
-        statusLabel.alignment = .center
-        statusLabel.font = .systemFont(ofSize: 14, weight: .medium)
-        statusLabel.maximumNumberOfLines = 4
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        web.addSubview(statusLabel)
-        NSLayoutConstraint.activate([statusLabel.centerXAnchor.constraint(equalTo: web.centerXAnchor),
-            statusLabel.centerYAnchor.constraint(equalTo: web.centerYAnchor),
-            statusLabel.widthAnchor.constraint(lessThanOrEqualTo: web.widthAnchor, constant: -32)])
+        history.action.target = self
+        history.action.action = #selector(toggleMic)
+        history.test.target = self
+        history.test.action = #selector(testVoice)
         capsule = Capsule()
         capsule.toggle = { [weak self] in self?.toggleMic() }
         capsule.expand = { [weak self] in self?.show() }
@@ -68,6 +60,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         menu.autoenablesItems = false
         infoItem.isEnabled = false
         menu.addItem(infoItem)
+        let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "dev"
+        let revision = Bundle.main.object(forInfoDictionaryKey:"GitCommit") as? String ?? "local"
+        let build = NSMenuItem(title:"Voce " + version + " · " + revision.prefix(8), action:nil, keyEquivalent:"")
+        build.isEnabled = false
+        menu.addItem(build)
         menu.addItem(.separator())
         micItem.target = self
         menu.addItem(micItem)
@@ -78,13 +75,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         add(menu, "Mostra / nascondi finestra", #selector(toggle))
         startup.target = self
         menu.addItem(startup)
+        add(menu, "Prova audio", #selector(testVoice))
         add(menu, "Riconnetti", #selector(reconnect))
         menu.addItem(.separator())
         add(menu, "Esci da Voce", #selector(quit), "q")
         item.menu = menu
         render()
         check()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.check() }
+        let tick = Timer(timeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in self?.check() } }
+        timer = tick
+        RunLoop.main.add(tick,forMode:.common)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sleeping),
             name: NSWorkspace.willSleepNotification, object: nil)
     }
@@ -112,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     @objc func toggleMic() { requestMic(!state.wantsMic) }
     func requestMic(_ on: Bool) {
         notice = nil
+        triedRecovery = false
         state.wantsMic = on
         if on && !state.reachable { startAssistant() }
         syncMic()
@@ -122,31 +123,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let on = state.canStart
         guard on != applied else { return }
         applied = on
+        activation += 1
+        let ticket = activation
         if !on {
+            conversation?.stop()
+            conversation = nil
             activity = "off"
-            web.setMicrophoneCaptureState(.none, completionHandler: nil)
+            amplitude = 0
+            return
         }
-        web.evaluateJavaScript("window.voceDesktop?.listen(\(on ? "true" : "false")); void 0") { [weak self] _, error in
-            if error != nil && on && self?.applied == true { self?.failed() }
+        Task { @MainActor in
+            let granted = await AVCaptureDevice.requestAccess(for: .audio)
+            guard ticket == activation && state.canStart else { return }
+            guard granted else { fail("Consenti il microfono a Voce in Impostazioni di Sistema."); return }
+            let c = Conversation()
+            conversation = c
+            c.onState = { [weak self] name, level in
+                guard let self, self.activation == ticket else { return }
+                self.amplitude = level
+                if name != self.activity { self.activity = name; self.render() }
+                else if name == "input" { self.capsule.update(self.label,activity:name,wantsMic:true,level:level) }
+            }
+            c.onReady = { [weak self] in
+                self?.notice = nil
+                self?.render()
+            }
+            c.onLine = { [weak self] in self?.history.line($0,$1) }
+            c.onError = { [weak self] message in
+                self?.history.line("Voce",message)
+                self?.notice = message
+                self?.render()
+            }
+            do { try c.start() }
+            catch { fail("Microfono non disponibile. Controlla l’ingresso audio.") }
         }
     }
 
-    func failed() {
+    func fail(_ message: String) {
         requestMic(false)
-        notice = "Microfono non disponibile. Riprova con Parla."
+        notice = message
+        history.line("Voce",message)
         render()
+        show()
     }
 
+    @objc func testVoice() {
+        guard let conversation, activity != "off" else { NSSound.beep(); return }
+        conversation.audio.speak("Prova audio. Questa è la voce del tuo Mac.")
+    }
     @objc func reconnect() {
         notice = nil
         resetPage()
+        if !state.reachable { startAssistant() }
         check()
     }
     func resetPage() {
         state.pageReady = false
         syncMic()
-        web.stopLoading()
-        pageDeadline = .distantPast
         render()
     }
 
@@ -174,13 +207,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             if online {
                 if waitingForLaunch { notice = nil; waitingForLaunch = false }
                 launchWhenOffline = false
-                if !state.pageReady && Date() >= pageDeadline {
-                    pageDeadline = Date().addingTimeInterval(15)
-                    web.load(URLRequest(url: Connection.home, cachePolicy: .reloadIgnoringLocalCacheData))
+                state.pageReady = true
+                if (q?["in_attesa"] as? Int ?? 0) > 0 {
+                    if queuedAt == nil { queuedAt = Date() }
+                } else { queuedAt = nil }
+                stale = queuedAt.map { Date().timeIntervalSince($0) > 5 } ?? false
+                if let c = conversation, Date().timeIntervalSince(c.audio.lastFrame) > 4 {
+                    if triedRecovery { fail("Nessun segnale dal microfono. Controlla l’ingresso."); return }
+                    triedRecovery = true
+                    resetPage()
+                    state.pageReady = true
                 }
             } else if waitingForLaunch && Date() >= launchAfter {
                 launchError()
-            } else if launchWhenOffline && failures >= 2 && q == nil && Date() >= launchAfter {
+            } else if launchWhenOffline && failures >= 1 && q == nil && Date() >= launchAfter {
                 launchWhenOffline = false
                 launch()
             }
@@ -201,13 +241,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         launchAfter = Date().addingTimeInterval(25)
         waitingForLaunch = true
         notice = "Avvio in Terminale"
-        guard let command = Bundle.main.url(forResource: "Avvia-Claude", withExtension: "command"),
-              let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
+        guard let command = Bundle.main.path(forResource: "Avvia-Claude", ofType: "command"),
+              let script = Bundle.main.path(forResource: "Terminal", ofType: "applescript")
         else { launchError(); return }
-        NSWorkspace.shared.open([command], withApplicationAt: terminal,
-                                configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
-            if error != nil { DispatchQueue.main.async { self?.launchError() } }
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath:"/usr/bin/osascript")
+        task.arguments = [script, command, NSHomeDirectory() + "/.cua-driver/mani.sock"]
+        task.terminationHandler = { process in
+            if process.terminationStatus != 0 {
+                DispatchQueue.main.async { [weak self] in self?.launchError() }
+            }
         }
+        do { try task.run() } catch { launchError() }
     }
     func launchError() {
         guard !state.reachable else { return }
@@ -224,6 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         if !state.earsReady { return "In attesa di Parakeet" }
         if !state.pageReady { return "Caricamento di Voce…" }
         if !state.wantsMic { return "Microfono spento" }
+        if stale { return "Claude occupato" }
         switch activity {
         case "input": return "Ti ascolto"
         case "output": return "Claude parla"
@@ -231,7 +277,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         default: return "Avvio microfono…"
         }
     }
+    private var previousStatus = ""
     func render() {
+        // Only state transitions, no transcripts, identifiers, audio or credentials.
+        let status = "server=\(state.reachable) stt=\(state.earsReady) audio=\(activity) queue=\(stale) error=\(notice != nil)"
+        if status != previousStatus {
+            previousStatus = status
+            let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/com.lemons.voce")
+            try? FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+            try? status.write(to: dir.appendingPathComponent("status.txt"),atomically:true,encoding:.utf8)
+        }
         capsule.update(label, activity: activity, wantsMic: state.wantsMic, level: amplitude)
         let symbol = activity == "off" ? "mic.slash.fill" : activity == "output" ? "speaker.wave.2.fill" : "waveform"
         item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
@@ -240,54 +295,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         micItem.title = state.wantsMic ? (activity == "off" ? "Annulla avvio" : "Disattiva microfono") : "Attiva microfono"
         startup.title = state.reachable ? "Mostra Voce" : "Avvia assistente (Claude Code)"
         startup.isEnabled = state.reachable || Date() >= launchAfter
-        statusLabel.stringValue = label
-        statusLabel.isHidden = state.pageReady
+        history.detail.stringValue = label
+        history.action.title = micItem.title
+        history.test.isEnabled = activity != "off"
     }
-
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, Connection.trusted(message.frameInfo.request.url),
-              let data = message.body as? [String: Any], let type = data["type"] as? String else { return }
-        switch type {
-        case "ready":
-            guard state.reachable else { return }
-            state.pageReady = true
-            applied = false
-            syncMic()
-        case "intent": requestMic(data["on"] as? Bool == true)
-        case "failed": failed()
-        case "state":
-            guard applied, let name = data["state"] as? String else { return }
-            amplitude = data["level"] as? Double ?? 0
-            if name == activity {
-                if name == "input" { capsule.update(label, activity: activity, wantsMic: state.wantsMic, level: amplitude) }
-                return
-            }
-            activity = name
-        default: return
-        }
-        render()
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !state.reachable && !waitingForLaunch { requestMic(true) }
+        if !capsule.isVisible { show() }
+        return true
     }
-
-    func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        decisionHandler(action.targetFrame?.isMainFrame == true && Connection.trusted(action.request.url) ? .allow : .cancel)
-    }
-
-    func webView(_ view: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
-                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
-                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        let allowed = state.canStart && type == .microphone && frame.isMainFrame &&
-            origin.protocol == "http" && origin.host == "127.0.0.1" && origin.port == 8770 &&
-            Connection.trusted(frame.request.url) && Connection.trusted(view.url)
-        decisionHandler(allowed ? .grant : .deny)
-    }
-    func webViewWebContentProcessDidTerminate(_ view: WKWebView) { reconnect() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); requestMic(false) }
 }
 
 let app = NSApplication.shared
-let del = AppDelegate()
+let del = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = del
 app.setActivationPolicy(.accessory)
 app.run()
