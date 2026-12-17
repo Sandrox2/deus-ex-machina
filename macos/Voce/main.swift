@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     var failures = 0
     var launchAfter = Date.distantPast
     var launchWhenOffline = true
+    var waitingForLaunch = false
     var applied = false
     var activity = "off"
     var notice: String?
@@ -112,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     func requestMic(_ on: Bool) {
         notice = nil
         state.wantsMic = on
+        if on && !state.reachable { startAssistant() }
         syncMic()
         render()
     }
@@ -170,12 +172,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             let changed = state.update(server: online, ears: s?["pronto"] as? Bool == true, pid: q?["claude"] as? Int)
             if changed { resetPage() }
             if online {
+                if waitingForLaunch { notice = nil; waitingForLaunch = false }
                 launchWhenOffline = false
                 if !state.pageReady && Date() >= pageDeadline {
                     pageDeadline = Date().addingTimeInterval(15)
                     web.load(URLRequest(url: Connection.home, cachePolicy: .reloadIgnoringLocalCacheData))
                 }
-            } else if launchWhenOffline && failures >= 2 && q == nil {
+            } else if waitingForLaunch && Date() >= launchAfter {
+                launchError()
+            } else if launchWhenOffline && failures >= 2 && q == nil && Date() >= launchAfter {
                 launchWhenOffline = false
                 launch()
             }
@@ -186,24 +191,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     @objc func startAssistant() {
         if state.reachable { show(); return }
+        guard !waitingForLaunch else { return }
+        failures = max(1, failures)
         launchWhenOffline = true
         check()
     }
     func launch() {
         guard Date() >= launchAfter else { return }
         launchAfter = Date().addingTimeInterval(25)
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        task.arguments = ["-e", "tell application \"Terminal\" to do script \"cd ~ && claude voce\""]
-        task.terminationHandler = { process in
-            if process.terminationStatus != 0 {
-                DispatchQueue.main.async { [weak self] in self?.launchError() }
-            }
+        waitingForLaunch = true
+        notice = "Avvio in Terminale"
+        guard let command = Bundle.main.url(forResource: "Avvia-Claude", withExtension: "command"),
+              let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
+        else { launchError(); return }
+        NSWorkspace.shared.open([command], withApplicationAt: terminal,
+                                configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
+            if error != nil { DispatchQueue.main.async { self?.launchError() } }
         }
-        do { try task.run() } catch { launchError() }
     }
     func launchError() {
-        notice = "Apri Claude Code e scrivi «Parliamo a voce»."
+        guard !state.reachable else { return }
+        waitingForLaunch = false
+        launchAfter = .distantPast
+        state.wantsMic = false
+        notice = "Controlla Terminale e i permessi di Claude Code."
         render()
     }
 
@@ -226,7 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         item.button?.toolTip = label
         infoItem.title = label
-        micItem.title = state.wantsMic ? "Disattiva microfono" : "Attiva microfono"
+        micItem.title = state.wantsMic ? (activity == "off" ? "Annulla avvio" : "Disattiva microfono") : "Attiva microfono"
         startup.title = state.reachable ? "Mostra Voce" : "Avvia assistente (Claude Code)"
         startup.isEnabled = state.reachable || Date() >= launchAfter
         statusLabel.stringValue = label
