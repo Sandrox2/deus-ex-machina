@@ -10,7 +10,7 @@ microphone (Safari page on 127.0.0.1:8770)
    v
 Parakeet on MLX (ears/voce_stt.py, 127.0.0.1:8771)
    |  partial transcripts -> /live/<id>/parziale   (router starts deciding early)
-   |  full phrase           -> /live/<id>/fine       (+ Whisper second pass if suspicious)
+   |  full phrase           -> /live/<id>/fine       (+ Whisper in Italian for short or suspicious phrases)
    v
 fixed rules (hands/note_live.py): apps, sites, tabs, music, volume, dictation into Notes
    |  handled? yes -> run on the Mac, Claude never sees it
@@ -48,6 +48,7 @@ Everything binds to 127.0.0.1 only. POST requests with an `Origin` other than th
 | Step | Time |
 |---|---|
 | Parakeet, one phrase | 0.1-0.3 s |
+| Whisper second reading, phrases up to 4 s | 0.5 s |
 | Jev (TypeSafe), action choice | ~0.35-0.5 s |
 | Gemini Flash Lite, action choice | ~0.7-0.9 s |
 | Notion deep link `notion://` | < 0.1 s |

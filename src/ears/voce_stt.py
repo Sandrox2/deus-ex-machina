@@ -16,8 +16,9 @@ _SRC = _P(__file__).resolve().parent.parent
 for _d in (_SRC, *(_SRC / _c for _c in ("ears", "voice", "router", "hands"))):
     if str(_d) not in _sys.path:
         _sys.path.insert(0, str(_d))
-import json, uuid, queue, re, subprocess, tempfile, threading, time, urllib.request, wave
+import atexit, io, json, uuid, queue, re, shutil, signal, subprocess, tempfile, threading, time, urllib.request, wave
 import config
+import lettura
 import note_live
 import mac_veloce
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,31 +39,101 @@ REGISTRO = config.DATI / "voce_registro.jsonl"  # cartella data/, ignorata da gi
 modello = None
 errore_caricamento = False
 blocco_avvio = threading.Lock()
-WHISPER = Path(config.CONFIG["whisper_modello"]).expanduser()  # seconda lettura facoltativa (whisper-cli)
-INCERTO = re.compile(r"\b(?:well|the|pretty|you|up is|screen|scream|counter|place of|please|file you|open|write|i'm|what|with|abre|essa|fácil|obrigado|você|gracias|por favor)\b|[ãõñ¿¡]", re.I)
+# Seconda lettura in italiano, facoltativa: serve il modello di Whisper e whisper.cpp (brew install whisper-cpp).
+WHISPER = Path(config.CONFIG["whisper_modello"]).expanduser()
+WHISPER_SERVER = shutil.which("whisper-server") or "/opt/homebrew/bin/whisper-server"
+WHISPER_CLI = shutil.which("whisper-cli") or "/opt/homebrew/bin/whisper-cli"
+PORTA_WHISPER = 8772
+# Nomi propri e sigle che l'utente dice spesso (config.json, chiave «parole»): Whisper li scrive giusti.
+PAROLE = ", ".join(str(p) for p in config.CONFIG.get("parole") or [])[:300]
+
+
+def _wav(audio) -> bytes:
+    scatola = io.BytesIO()
+    with wave.open(scatola, "wb") as w:
+        w.setparams((1, 2, 16000, 0, "NONE", ""))
+        w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
+    return scatola.getvalue()
+
+
+def avvia_whisper():
+    """Whisper resta caricato in un servizio solo locale: mezzo secondo a frase, contro i due di un avvio ogni volta."""
+    if not WHISPER.is_file() or not Path(WHISPER_SERVER).is_file():
+        return
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{PORTA_WHISPER}/", timeout=0.5).close()
+    except OSError:
+        figlio = subprocess.Popen([WHISPER_SERVER, "-m", str(WHISPER), "-l", "it", "-nt", "-nf", "-bs", "1", "-sns",
+                                   "--host", "127.0.0.1", "--port", str(PORTA_WHISPER)],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        atexit.register(figlio.terminate)
+    for _ in range(40):  # la prima lettura compila i nuclei grafici: si paga qui, non sulla prima frase
+        if whisper_servizio(np.zeros(8000, dtype=np.float32)) is not None:
+            registra("whisper_pronto")
+            return
+        time.sleep(0.5)
+    registra("whisper_ko")
+
+
+def whisper_servizio(audio) -> "str | None":
+    """None se il servizio non c'è: decide chi chiama se ripiegare."""
+    confine = uuid.uuid4().hex
+    campi = {"response_format": "json", "temperature": "0.0", "language": "it", **({"prompt": PAROLE} if PAROLE else {})}
+    corpo = b"".join(f'--{confine}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                     for k, v in campi.items())
+    corpo += (f'--{confine}\r\nContent-Disposition: form-data; name="file"; filename="frase.wav"\r\n'
+              "Content-Type: audio/wav\r\n\r\n").encode() + _wav(audio) + f"\r\n--{confine}--\r\n".encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{PORTA_WHISPER}/inference", data=corpo,
+                                 headers={"Content-Type": f"multipart/form-data; boundary={confine}"})
+    try:
+        with urllib.request.urlopen(req, timeout=3) as r:
+            return str(json.load(r).get("text") or "").strip()
+    except (OSError, ValueError):
+        return None
+
+
+def whisper_comando(audio) -> "str | None":
+    """Ripiego senza servizio: un avvio a frase, circa due secondi. Solo per le trascrizioni con segni di altra lingua."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="voce-it-") as tmp:
+            wav = Path(tmp) / "frase.wav"
+            wav.write_bytes(_wav(audio))
+            return subprocess.run([WHISPER_CLI, "-m", str(WHISPER), "-l", "it", "-nt", "-np", "-nf", "-bs", "1",
+                                   "-f", str(wav)], capture_output=True, timeout=5, check=True, text=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def riascolta(audio, testo):
-    """Seconda lettura solo per brevi trascrizioni sospette. Mai trasformare un falso amico in un comando a mano."""
-    testo = re.sub(r"\b(?:v[uìi]?\s*p[iì]?\s*(?:enne|enna|n))\b", "VPN", testo, flags=re.I)
-    if not INCERTO.search(testo) or len(audio) > 16000 * 8 or not WHISPER.is_file():
-        return testo
+    """Seconda lettura in italiano per le frasi corte o sospette. Mai trasformare un falso amico in un comando a mano."""
+    if lettura.riempitivo(testo):
+        registra("riempitivo")
+        return ""
+    if lettura.serve_seconda(testo, len(audio) / 16000, sicura=mac_veloce.fissa(testo)) and WHISPER.is_file():
+        t = time.time()
+        italiano = whisper_servizio(audio)
+        if italiano is None and (lettura.INCERTO.search(testo) or lettura.altro_alfabeto(testo)):
+            italiano = whisper_comando(audio)
+        if italiano is None:
+            registra("seconda_lettura_ko")
+        scelta = lettura.scegli(testo, italiano)
+        if scelta != testo:
+            registra("seconda_lettura_it", f"{time.time() - t:.2f}s «{testo}» → «{scelta}»")
+            testo = "" if lettura.riempitivo(scelta) else scelta
+    return re.sub(r"\b(?:v[uìi]?\s*p[iì]?\s*(?:enne|enna|n))\b", "VPN", testo, flags=re.I)
+
+
+def fatta(testo: str, esito: dict):
+    """Una frase eseguita qui non arriva a Claude: gli si lascia una riga, così sa cosa è successo e può correggere."""
+    tipo = "ferma" if esito.get("avviso") else "dettata" if esito.get("scritta") else esito.get("azione") or "locale"
+    registra("fatta_sul_mac", f"{tipo}: {testo}")
+    req = urllib.request.Request(f"{MCP}/locale", data=json.dumps({"testo": testo, "azione": tipo}).encode(),
+                                 headers={"Content-Type": "application/json"})
     try:
-        with tempfile.TemporaryDirectory(prefix="voce-it-") as tmp:
-            wav = str(Path(tmp) / "frase.wav")
-            with wave.open(wav, "wb") as w:
-                w.setparams((1, 2, 16000, 0, "NONE", ""))
-                w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
-            risposta = subprocess.run(["/opt/homebrew/bin/whisper-cli", "-m", str(WHISPER), "-l", "it",
-                                        "-nt", "-np", "-nf", "-bs", "1", "-f", wav],
-                                       capture_output=True, timeout=5, check=True, text=True)
-            italiano = risposta.stdout.strip()
-            if italiano and not italiano.startswith(("[", "(")) and not INCERTO.search(italiano):
-                registra("seconda_lettura_it")
-                return italiano
-    except (OSError, subprocess.SubprocessError):
-        registra("seconda_lettura_ko")
-    return testo
+        urllib.request.urlopen(req, timeout=1).read()
+    except Exception:
+        pass  # nessuna sessione ha la voce, o è una sessione di prima: il comando resta fatto
+    return tipo
 
 
 def registra(evento: str, testo: str = ""):
@@ -132,6 +203,8 @@ class Gestore(BaseHTTPRequestHandler):
             if testo and not esito.get("gestita"):
                 esito = mac_veloce.prova(testo)
                 registra("veloce", esito.pop("veloce", ""))
+            if esito.get("gestita"):
+                fatta(testo, esito)
             self._json(esito)
             return
         live = re.fullmatch(r"/live/([0-9a-f]{32})/(parziale|fine|stop)", self.path)
@@ -167,8 +240,7 @@ class Gestore(BaseHTTPRequestHandler):
                 registra("veloce", esito.pop("veloce", ""))
             if fine:
                 mac_veloce.scarta(live[1])
-                tipo = "ferma" if esito.get("avviso") else "dettata" if esito.get("scritta") else esito.get("azione")
-                registra("stt_live", f"{time.time()-t:.2f}s {tipo or ('locale' if esito['gestita'] else 'claude')}")
+                registra("stt_live", f"{time.time()-t:.2f}s {fatta(testo, esito) if esito.get('gestita') else 'claude'}")
             self._json({"testo": testo, **esito})
             return
         registra("stt_locale", f"{time.time() - t:.2f}s {len(audio) / 16000:.1f}s audio: {testo}")
@@ -229,5 +301,7 @@ def carica():
 
 if __name__ == "__main__":
     lavori = queue.Queue()
+    signal.signal(signal.SIGTERM, lambda *a: _sys.exit(0))  # chiude anche Whisper, avviato da qui
     threading.Thread(target=lavoratore, daemon=True).start()
+    threading.Thread(target=avvia_whisper, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", PORTA), Gestore).serve_forever()

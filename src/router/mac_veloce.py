@@ -13,6 +13,7 @@ _SRC = _P(__file__).resolve().parent.parent
 for _d in (_SRC, *(_SRC / _c for _c in ("ears", "voice", "router", "hands"))):
     if str(_d) not in _sys.path:
         _sys.path.insert(0, str(_d))
+import difflib
 import json
 import re
 import subprocess
@@ -147,6 +148,35 @@ def jev(frase, app_davanti="Safari"):
 
 
 
+# Come si sente dire il nome di un'app, comprese le storpiature viste nel registro, e come la chiama il sistema.
+DETTA = {"note": ("note", "notes", "nota", "money"), "notion": ("notion", "nozione", "ocean"),
+         "messaggi": ("messaggi", "messagem", "messages"), "terminale": ("terminale", "terminal"),
+         "calendario": ("calendario", "calendar"), "musica": ("musica", "music"),
+         "impostazioni": ("impostazioni", "settings"), "promemoria": ("promemoria", "reminders"),
+         "anteprima": ("anteprima", "preview"), "calcolatrice": ("calcolatrice", "calculator"),
+         "spark": ("spark", "posta", "mail"), "mail": ("mail", "posta", "spark"), "posta": ("posta", "mail", "spark")}
+COMANDO = re.compile(r"(?:(?:ok|okay|allora|ora|adesso|dai|ehi|sì|si|mi|e) )*(?:apri\w*|abri\w*|abre\w*|apre\w*|a pre\w*|"
+                     r"aplica|apli|chiud\w*|qd|esci|porta\w*|vai|torna|mostrami|metti|passa|lancia|avvia)\b")
+
+
+def nomina(frase, app):
+    """La frase contiene il nome dell'app, anche storpiato o attaccato al verbo («a presafari», «Abrispark»)."""
+    parole = _norma(frase).split()
+    pezzi = parole + [a + b for a, b in zip(parole, parole[1:])]
+    return any((len(nome) >= 4 and nome in pezzo) or difflib.SequenceMatcher(None, nome, pezzo).ratio() >= 0.75
+               for nome in DETTA.get(app, (app,)) for pezzo in pezzi)
+
+
+def ancorata(frase, app, davanti):
+    """Jev, quando non capisce una frase, risponde volentieri «apri l'app che è già davanti»: «Entra con Speed» (era
+    «entra con SPID») è diventata «apri Terminale», non è successo niente di visibile e Claude non l'ha mai ricevuta.
+    Un'app vale solo se la frase la nomina o se comincia come un comando, e quella già davanti solo se la nomina."""
+    nominata = nomina(frase, app)
+    davanti = davanti.casefold()
+    stessa = any(davanti.startswith(nome) for nome in DETTA.get(app, (app,)))
+    return nominata or (not stessa and bool(COMANDO.match(_norma(frase))))
+
+
 def decidi_jev(frase, davanti):
     """Passi come quelli di Gemini, oppure None se Jev non è sicuro o serve testo libero."""
     r = jev(frase, davanti)["answers"]
@@ -159,6 +189,8 @@ def decidi_jev(frase, davanti):
     passo = {"azione": a}
     if campo:
         if r[campo]["confidence"] < soglia - 0.05 or r[campo]["choice"].startswith("nessun"):
+            return None
+        if campo == "app" and not ancorata(frase, r[campo]["choice"], davanti):
             return None
         passo[campo] = r[campo]["choice"]
     return {"passi": [passo], "da": "jev"}
@@ -531,12 +563,16 @@ def scarta(giro):
                 del _anticipi[k]
 
 
+def fissa(testo):
+    """La frase è già un comando delle regole fisse di note_live: non serve né il modello né una seconda lettura."""
+    semplice = nl.CORTESE.sub("", testo.strip())
+    return any(r.fullmatch(semplice) for r in (nl.APP, nl.SCROLL, nl.VAI_SITO, nl.VOLUME,
+                                                nl.MUSICA, nl.VAI_SCHEDA, nl.CHIUDI_SCHEDA))
+
+
 def anticipa(testo, giro=""):
     """Avvia al massimo quattro richieste contemporanee. Non esegue azioni."""
-    semplice = nl.CORTESE.sub("", testo.strip())
-    if (len(_norma(testo).split()) < 2 or percorso(testo) == "claude" or regola(testo)
-            or any(r.fullmatch(semplice) for r in (nl.APP, nl.SCROLL, nl.VAI_SITO, nl.VOLUME,
-                                                    nl.MUSICA, nl.VAI_SCHEDA, nl.CHIUDI_SCHEDA))):
+    if len(_norma(testo).split()) < 2 or percorso(testo) == "claude" or regola(testo) or fissa(testo):
         return
     chiave = (giro, _norma(testo))
     with _lock:
