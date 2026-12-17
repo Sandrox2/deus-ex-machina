@@ -24,7 +24,7 @@ Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (me
 ## Il giro
 
 1. Se hai un'altra modalità che legge le risposte ad alta voce, spegnila: sennò parlano in due.
-2. `voce_apri`: apre la pagina in Safari. L'utente preme **Parla**.
+2. `voce_apri`: apre Voce.app se installata o la pagina in Safari. In Voce.app l'utente attiva il microfono dalla capsula o con Ctrl+Opzione+Spazio. In Safari preme **Parla**. Rispetta sempre la pausa.
 3. `voce_ascolta`: aspetta la prima frase.
 4. Ogni frase ricevuta è un messaggio dell'utente in chat: stesse regole del tuo `CLAUDE.md`, stessi strumenti, stesse conferme.
 5. **Comando visibile sul Mac riuscito → `voce_ascolta()` in silenzio.** Quando serve parlare, `voce_rispondi(testo)` dice la risposta e aspetta già la frase dopo.
@@ -98,6 +98,6 @@ Quello che Claude dice passa da ElevenLabs (quello che dice l'utente resta sul M
 
 ## Se qualcosa non va
 
-1. **Scheda della voce chiusa o sovrascritta per sbaglio**: la si riapre da soli con `voce_apri`, poi con mani si preme **Parla** nella pagina e **Consenti** nella richiesta del microfono di Safari, si verifica «Collegato» e si torna ad ascoltare. L'utente non deve fare niente. Prima di digitare un indirizzo in Safari si controlla che la scheda attiva non sia quella della voce.
+1. Se la pagina si chiude per errore usa `voce_apri`. Lascia all'utente la scelta di riattivare il microfono e concedere il consenso. Non aprire un secondo client quando Voce.app è attiva.
 2. La pagina non si apre o non sente: «Parakeet non è acceso» si risolve con `voce_apri` (lo avvia) o a mano `nohup uv run --script voce_stt.py &` nella cartella della voce; se la pagina non suona, avviso con `say -v Alice`. Si dice in chat solo se la voce non si riesce a riaprire.
 3. Tecnica dell'MCP e codice: `src/voice/voce_mcp.py` e `src/voice/voce_mcp.html` (vedi README e `docs/ARCHITECTURE.md`).
