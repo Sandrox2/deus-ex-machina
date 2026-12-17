@@ -86,13 +86,17 @@ class Service(unittest.TestCase):
 def ears(servizio, modello):
     """The real trascrivi_frase of the ears service, with Parakeet and the network replaced."""
     path = SRC / "ears/voce_stt.py"
-    names = {"trascrivi_frase", "rifinisci", "pronto"}
+    names = {"trascrivi_frase", "rifinisci", "pronto", "dal_cloud", "smista", "frase_finita"}
     body = [n for n in ast.parse(path.read_text()).body if getattr(n, "name", "") in names]
     log = Mock()
     ns = {"SERVIZIO": servizio, "modello": modello, "PAROLE": ["SPID"], "registra": log, "time": __import__("time"),
           "re": re, "cloud": cloud, "_wav": lambda a: b"RIFF", "trascrivi": Mock(return_value="parakeet"),
           "riascolta": Mock(side_effect=lambda a, t: t + " riletto"), "config": cloud.config,
-          "lettura": __import__("lettura")}
+          "lettura": __import__("lettura"),
+          "uuid": __import__("uuid"), "note_live": SimpleNamespace(aggiorna=Mock(return_value={"gestita": False})),
+          "mac_veloce": SimpleNamespace(fissa=lambda t: t == "Apri Safari.", regola=lambda t: None,
+                                        _norma=lambda t: " ".join(re.sub(r"[^\w\s]", " ", t.casefold()).split()),
+                                        prova=Mock(return_value={"gestita": False, "veloce": ""}))}
     exec(compile(ast.Module(body=body, type_ignores=[]), str(path), "exec"), ns)
     return ns, log
 
@@ -111,6 +115,50 @@ class Ears(unittest.TestCase):
             self.assertEqual(ns["trascrivi_frase"]([0.0], False), "parakeet")   # captions never go to the cloud
         call.assert_called_once()
         self.assertIn("stt_cloud", [c.args[0] for c in log.call_args_list])
+
+    def test_commands_stay_local(self):
+        ns, log = ears(cloud.servizio({"trascrizione": "elevenlabs"}), object())
+        ns["trascrivi"].return_value = "Apri Safari."
+        with patch.object(cloud, "trascrivi") as call:
+            self.assertEqual(ns["trascrivi_frase"]([0.0], True), "Apri Safari.")
+        call.assert_not_called()                                              # a fixed command never waits for the cloud
+        ns["trascrivi"].return_value = "File login"
+        with patch.object(cloud, "trascrivi", return_value="Fai il login") as call:
+            self.assertEqual(ns["trascrivi_frase"]([0.0], True), "Fai il login")
+        call.assert_called_once()
+
+    def test_fast_path_uses_parakeet_text(self):
+        """Jev prepared its choice on Parakeet's partials: the final decision must use Parakeet's words too."""
+        ns, log = ears(cloud.servizio({"trascrizione": "elevenlabs"}), object())
+        ns["trascrivi"].return_value = "Vai su YouTube"
+        ns["mac_veloce"].prova.return_value = {"gestita": True, "azione": "sito", "veloce": ""}
+        with patch.object(cloud, "trascrivi") as call:
+            self.assertEqual(ns["frase_finita"]([0.0], "g1"), ("Vai su YouTube", {"gestita": True, "azione": "sito"}))
+        call.assert_not_called()
+        ns["mac_veloce"].prova.assert_called_once_with("Vai su YouTube", "g1")
+
+    def test_claude_gets_the_cloud_text(self):
+        ns, log = ears(cloud.servizio({"trascrizione": "elevenlabs"}), object())
+        ns["trascrivi"].return_value = "File login"
+        with patch.object(cloud, "trascrivi", return_value="Fai il login"):
+            testo, esito = ns["frase_finita"]([0.0], "g2")
+        self.assertEqual((testo, esito["gestita"]), ("Fai il login", False))
+        phrases = [c.args[0] for c in ns["mac_veloce"].prova.call_args_list]
+        self.assertEqual(phrases, ["File login", "Fai il login"])            # the router looks again at the better text
+        self.assertNotEqual(ns["mac_veloce"].prova.call_args_list[1].args[1], "g2")
+
+    def test_same_text_is_not_routed_twice(self):
+        ns, _ = ears(cloud.servizio({"trascrizione": "elevenlabs"}), object())
+        ns["trascrivi"].return_value = "Che ore sono?"
+        with patch.object(cloud, "trascrivi", return_value="Che ore sono"):
+            self.assertEqual(ns["frase_finita"]([0.0], "g3")[0], "Che ore sono")
+        ns["mac_veloce"].prova.assert_called_once()
+
+    def test_cloud_down_keeps_parakeet_text(self):
+        ns, _ = ears(cloud.servizio({"trascrizione": "elevenlabs"}), object())
+        ns["trascrivi"].return_value = "Che ore sono"
+        with patch.object(cloud, "trascrivi", side_effect=cloud.Errore("URLError")):
+            self.assertEqual(ns["frase_finita"]([0.0], "g4")[0], "Che ore sono")
 
     def test_cloud_failure_falls_back(self):
         s = cloud.servizio({"trascrizione": "elevenlabs"})

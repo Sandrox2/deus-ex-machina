@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Transcribe in the cloud if you prefer. `trascrizione` in `config/config.json` chooses Parakeet on the Mac (the default, unchanged), ElevenLabs Scribe, OpenAI or Groq, or any OpenAI-compatible service. With a cloud service neither MLX nor the Parakeet model is downloaded, and the `parole` list reaches the service as vocabulary. On short Italian phrases ElevenLabs made fewer mistakes than local transcription at about the same speed. Finished phrases go to the service, partial ones never. If the service does not answer, Parakeet takes over when `parakeet_di_riserva` keeps it loaded.
+- With cloud transcription and `parakeet_di_riserva`, keep Mac commands as fast as before. Parakeet's words drive the fast path, the same words the router started deciding on while you spoke, so its prepared choice is used; only a phrase that goes to Claude waits for the cloud. If the cloud heard a different phrase, the router looks at it once more.
 - Stop the second reading from spoiling a phrase Parakeet had right: a single letter or an English word from Whisper no longer replaces it (*“No”* had become “e”, *“Vai”* “Bye”).
 
 ## 0.5.1 · 17 December 2026

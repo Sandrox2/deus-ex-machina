@@ -127,21 +127,60 @@ def pronto() -> bool:
 
 
 def trascrivi_frase(audio, fine: bool) -> str:
-    """Frase finita: cloud se scelto, Parakeet se il cloud non risponde. Parziali: solo Parakeet, mai il cloud."""
+    """Frase finita: cloud se scelto, Parakeet se il cloud non risponde. Parziali: solo Parakeet, mai il cloud.
+    Con Parakeet di riserva i comandi fissi («Apri Safari», «scorri») restano suoi: 0,1 s invece di mezzo secondo,
+    e una regola fissa scatta solo su una frase esatta. Tutto il resto, che va a Claude, lo trascrive il cloud."""
+    if SERVIZIO is not None and fine and modello is not None:
+        sentita = trascrivi(audio)
+        if sentita and (mac_veloce.fissa(sentita) or mac_veloce.regola(sentita)):
+            registra("stt_comando_locale")
+            return rifinisci(sentita)
     if SERVIZIO is not None and fine:
-        t = time.time()
-        try:
-            testo = cloud.trascrivi(SERVIZIO, _wav(audio), PAROLE)
-            registra("stt_cloud", f"{time.time() - t:.2f}s {SERVIZIO['nome']}")
-            return rifinisci(testo)
-        except cloud.Errore as ex:
-            registra("stt_cloud_ko", f"{SERVIZIO['nome']}: {ex}")
-            if modello is None:
-                return ""
+        testo = dal_cloud(audio)
+        if testo is not None or modello is None:
+            return testo or ""
     if modello is None:
         return ""
     testo = trascrivi(audio)
     return riascolta(audio, testo) if fine else testo
+
+
+def dal_cloud(audio) -> "str | None":
+    """None se il servizio non ha risposto: chi chiama decide se ripiegare su Parakeet."""
+    t = time.time()
+    try:
+        testo = cloud.trascrivi(SERVIZIO, _wav(audio), PAROLE)
+        registra("stt_cloud", f"{time.time() - t:.2f}s {SERVIZIO['nome']}")
+        return rifinisci(testo)
+    except cloud.Errore as ex:
+        registra("stt_cloud_ko", f"{SERVIZIO['nome']}: {ex}")
+        return None
+
+
+def smista(testo, giro):
+    """Regole fisse e dettatura, poi lo smistatore. Se nessuno la prende, la frase è per Claude."""
+    esito = note_live.aggiorna(giro, testo, True) if testo else {"gestita": False}
+    if testo and not esito.get("gestita"):
+        esito = mac_veloce.prova(testo, giro)
+        registra("veloce", esito.pop("veloce", ""))
+    return esito
+
+
+def frase_finita(audio, giro):
+    """Col cloud e Parakeet di riserva: il percorso veloce lavora tutto sul testo di Parakeet, lo stesso su cui Jev
+    ha cominciato a decidere mentre l'utente parlava, quindi la sua scelta è già pronta. Il cloud trascrive solo
+    quello che va a Claude, dove mezzo secondo non si sente e una parola giusta conta. Se il cloud ha sentito
+    un'altra frase, lo smistatore la guarda una seconda volta: un comando storpiato da Parakeet non si perde."""
+    sentita = rifinisci(trascrivi(audio))
+    esito = smista(sentita, giro)
+    if esito.get("gestita"):
+        return sentita, esito
+    testo = dal_cloud(audio)
+    if testo is None:
+        return sentita, esito
+    if testo and mac_veloce._norma(testo) != mac_veloce._norma(sentita):
+        esito = smista(testo, uuid.uuid4().hex)  # chiave nuova: la dettatura del primo passaggio è chiusa
+    return testo, esito
 
 
 def riascolta(audio, testo):
@@ -269,6 +308,12 @@ class Gestore(BaseHTTPRequestHandler):
             self._json({"testo": ""})
             return
         t = time.time()
+        if live and live[2] == "fine" and SERVIZIO is not None and modello is not None:
+            testo, esito = frase_finita(audio, live[1])
+            mac_veloce.scarta(live[1])
+            registra("stt_live", f"{time.time()-t:.2f}s {fatta(testo, esito) if esito.get('gestita') else 'claude'}")
+            self._json({"testo": testo, **esito})
+            return
         testo = trascrivi_frase(audio, not live or live[2] == "fine")
         if live:
             fine = live[2] == "fine"
