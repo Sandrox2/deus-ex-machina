@@ -78,7 +78,7 @@ Set `trascrizione` in `config/config.json`.
 | `"openai"` | OpenAI transcription | `OPENAI_API_KEY` | Any OpenAI-compatible service through `trascrizione_indirizzo`. |
 | `"groq"` | Groq, Whisper large v3 turbo | `GROQ_API_KEY` | Same interface as OpenAI. |
 
-`trascrizione_modello` overrides the model. `parole` lists names and acronyms you say often, up to 100: the cloud service receives them as vocabulary, local Whisper only the first four because a longer prompt made it worse. On 54 short synthetic phrases in Italian ElevenLabs got 40 right with the vocabulary, local transcription 21 to 24. Real voices will differ.
+`"seconda_lettura": false` turns off the Whisper second reading in local mode: Parakeet alone answers in about 0.1 s and makes more language mistakes on very short phrases, which the voice skill asks Claude to read by ear. `trascrizione_modello` overrides the model. `parole` lists names and acronyms you say often, up to 100: the cloud service receives them as vocabulary, local Whisper only the first four because a longer prompt made it worse. On 54 short synthetic phrases in Italian ElevenLabs got 40 right with the vocabulary, local transcription 21 to 24. Real voices will differ.
 
 With a cloud service Parakeet is not loaded at all, the words do not appear in the capsule while you speak, and the router decides only on the finished phrase. `"parakeet_di_riserva": true` keeps Parakeet as well on Apple Silicon. Then Mac commands run on Parakeet's words in about 0.1 s, with the router's choice already prepared while you spoke, and only phrases for Claude wait for the cloud. Parakeet also writes the live caption and transcribes when the service does not answer. `python3 scripts/setup.py --check` reports a missing key.
 
