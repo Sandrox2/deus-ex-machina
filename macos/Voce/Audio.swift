@@ -42,13 +42,32 @@ final class InputConverter {
     }
 }
 
+// Technical trace only: formats, device changes and error codes. Never transcripts, text or audio.
+enum Trace {
+    static let file = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Caches/com.lemons.voce/audio.log")
+    static func write(_ line: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        guard let data = (stamp + " " + line + "\n").data(using: .utf8) else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
+        if size > 200_000 { try? FileManager.default.removeItem(at: file) }
+        if let handle = try? FileHandle(forWritingTo: file) {
+            handle.seekToEndOfFile(); handle.write(data); try? handle.close()
+        } else { try? data.write(to: file) }
+    }
+}
+
 @MainActor final class Audio {
-    let engine = AVAudioEngine()
-    let player = AVAudioPlayerNode()
+    private(set) var engine = AVAudioEngine()
+    private(set) var player = AVAudioPlayerNode()
     let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
     private var installed = false
+    private var running = false
     private var observer: NSObjectProtocol?
     private var restart: Task<Void, Never>?
+    private var reopened = [Date]()
+    private var frames = 0
     private var generation = 0
     private var pending = 0
     private var fallback: AVAudioPlayer?
@@ -62,69 +81,121 @@ final class InputConverter {
     var lastFrame = Date.distantPast
     private(set) var echoCancellation = false
 
+    // Echo cancellation first. Another app in a call, or a Bluetooth headset, can refuse it: then plain input.
     func start() throws {
-        try open()
+        running = true
+        do { try open(voiceProcessing: true) }
+        catch {
+            do { try open(voiceProcessing: false) }
+            catch { running = false; close(); throw error }
+        }
+        settle(echoCancellation ? [false, true, false] : [false], after: 0, checkCurrent: true)
+    }
+
+    // A started engine is not enough: trust a configuration only once real buffers arrive, else try the next.
+    private func settle(_ attempts: [Bool], after delay: UInt64, checkCurrent: Bool) {
+        restart?.cancel()
+        restart = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            var opened = checkCurrent
+            var queue = attempts
+            while true {
+                guard let self, !Task.isCancelled, self.running else { return }
+                if opened {
+                    for _ in 0..<15 where self.frames == 0 && !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 100_000_000)
+                    }
+                    guard !Task.isCancelled, self.running else { return }
+                    if self.frames > 0 { return }
+                    Trace.write("no buffers vp=\(self.echoCancellation)")
+                }
+                guard !queue.isEmpty else { break }
+                opened = (try? self.open(voiceProcessing: queue.removeFirst())) != nil
+                if !opened { try? await Task.sleep(nanoseconds: 600_000_000) }
+            }
+            guard let self, !Task.isCancelled, self.running else { return }
+            Trace.write("gave up")
+            self.onFailure?("Microfono non disponibile. Controlla l’ingresso audio.")
+        }
+    }
+
+    private func close() {
+        if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
+        if installed { engine.inputNode.removeTap(onBus: 0); installed = false }
+        engine.stop()
+    }
+
+    // A fresh engine each time: after a device change the old input node can keep a dead format.
+    private func open(voiceProcessing: Bool) throws {
+        silence()
+        close()
+        let engine = AVAudioEngine(), player = AVAudioPlayerNode()
+        let mic = engine.inputNode
+        do {
+            if voiceProcessing { try mic.setVoiceProcessingEnabled(true) }
+            let source = mic.outputFormat(forBus: 0)
+            guard let converter = InputConverter(source) else { throw AudioError.noInput }
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: format)
+            generation += 1
+            let turn = generation
+            frames = 0
+            lastFrame = Date()
+            // No fixed tap format: the node's own format can change under the tap when the device changes.
+            mic.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+                let samples = converter.convert(buffer)
+                guard !samples.isEmpty else { return }
+                DispatchQueue.main.async {
+                    guard let self, self.generation == turn else { return }
+                    self.frames += 1
+                    self.lastFrame = Date()
+                    self.onSamples?(samples)
+                }
+            }
+            engine.prepare()
+            try engine.start()
+            Trace.write("open ok vp=\(voiceProcessing) in=\(Int(source.sampleRate))Hz/\(source.channelCount)ch")
+        } catch {
+            mic.removeTap(onBus: 0)
+            engine.stop()
+            let e = error as NSError
+            Trace.write("open failed vp=\(voiceProcessing) \(e.domain) \(e.code)")
+            throw error
+        }
+        self.engine = engine
+        self.player = player
+        installed = true
+        echoCancellation = voiceProcessing
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
                                                           object: engine, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.deviceChanged() }
         }
     }
 
-    private func open() throws {
-        let mic = engine.inputNode
-        guard mic.inputFormat(forBus: 0).sampleRate > 0 else { throw AudioError.noInput }
-        do { try mic.setVoiceProcessingEnabled(true); echoCancellation = mic.isVoiceProcessingEnabled }
-        catch { echoCancellation = false }
-        guard let converter = InputConverter(mic.outputFormat(forBus: 0)) else { throw AudioError.noInput }
-        if player.engine == nil { engine.attach(player) }
-        engine.connect(player, to: engine.mainMixerNode, format: format)
-        generation += 1
-        let turn = generation
-        lastFrame = Date()
-        // No fixed tap format: the node's own format can change under the tap when the device changes.
-        mic.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
-            let samples = converter.convert(buffer)
-            guard !samples.isEmpty else { return }
-            DispatchQueue.main.async {
-                guard let self, self.generation == turn else { return }
-                self.lastFrame = Date()
-                self.onSamples?(samples)
-            }
-        }
-        installed = true
-        engine.prepare()
-        try engine.start()
-    }
-
     // Connecting AirPods or another device stops the engine. Several notices arrive while Bluetooth
     // switches profile, so wait for them to settle and then reopen the microphone on the new device.
     private func deviceChanged() {
-        guard installed else { return }
-        restart?.cancel()
-        restart = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            for _ in 0..<5 {
-                guard let self, !Task.isCancelled, self.installed else { return }
-                self.silence()
-                self.engine.inputNode.removeTap(onBus: 0)
-                self.engine.stop()
-                if (try? self.open()) != nil { return }
-                try? await Task.sleep(nanoseconds: 600_000_000)
-            }
-            guard let self, !Task.isCancelled, self.installed else { return }
-            self.onFailure?("Microfono non disponibile. Controlla l’ingresso audio.")
+        guard running else { return }
+        Trace.write("device changed")
+        let now = Date()
+        reopened = reopened.filter { now.timeIntervalSince($0) < 20 } + [now]
+        if reopened.count > 8 {
+            restart?.cancel()
+            Trace.write("too many device changes")
+            onFailure?("Microfono non disponibile. Controlla l’ingresso audio.")
+            return
         }
+        settle([true, false, true, false, false], after: 500_000_000, checkCurrent: false)
     }
 
     enum AudioError: Error { case noInput, badResponse, noSound }
     func stop() {
+        running = false
         generation += 1
         restart?.cancel()
         restart = nil
-        if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
         silence()
-        if installed { engine.inputNode.removeTap(onBus: 0); installed = false }
-        engine.stop()
+        close()
     }
     func silence() {
         speakID += 1
