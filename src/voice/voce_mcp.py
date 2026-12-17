@@ -363,7 +363,7 @@ def apri_interfaccia():
 
 @mcp.tool()
 async def voce_apri() -> str:
-    """Avvia Parakeet e apre Voce.app se installata, altrimenti Safari. Il microfono si attiva su richiesta."""
+    """Avvia Parakeet e apre Voce.app se installata, altrimenti Safari. Voce.app avvia il microfono al primo avvio, rispettando la pausa."""
     avvia_orecchie()
     avvia_pagina()
     return await asyncio.to_thread(apri_interfaccia) + " Ora chiama voce_ascolta."

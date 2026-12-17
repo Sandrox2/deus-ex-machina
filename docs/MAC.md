@@ -8,44 +8,38 @@ Voce is the menu bar companion for Deus ex Machina. It shares the voice service,
 
 ## Build and install
 
-Run the [MCP setup](SETUP.md) first. Use an Apple Silicon Mac with the Command Line Tools for Xcode. From the repository root, run the following command.
+Use an Apple Silicon Mac with the Command Line Tools for Xcode, Python 3.11+ and Node. Complete [MCP setup](SETUP.md) in a single checkout, then run these commands from its root.
 
 ```bash
-scripts/build-mac.sh
+git status -sb
+git fetch origin
+git merge --ff-only origin/main
+scripts/release-mac.sh
+python3 scripts/version.py
 ```
 
-The script compiles Swift, draws the icon, signs the bundle locally and checks the signature. It prints a unique path under `build/`. Quit a previous copy of Voce before switching versions. In Finder, move the resulting **Voce.app** to **Applications inside your home folder** (`~/Applications/Voce.app`). Keep a copy of the previous build if you are upgrading.
-
-This build is ad hoc signed for local use. It has no Developer ID signature or notarization. A rebuild may prompt for microphone permission again. Each teammate should build from source on their own Mac.
+The installer accepts only a clean main branch that matches GitHub. It builds and signs locally, saves the previous bundle under ~/Archivio and reports the Git revision. A new local signature may trigger a macOS permission prompt. Quit and reopen Voce after installing. Restart an existing voice session to load changed MCP code. Team members run the update separately on their Macs.
 
 ## First conversation
 
-1. Start a fresh Claude Code session and type *“Parliamo a voce”*. An updated Voce MCP opens the installed app when it recognizes build 2 or later. Safari remains the fallback.
-2. Choose the microphone on the capsule, or press **Control + Option + Space**. Allow microphone access in macOS. If the shortcut is already taken, the menu shows a warning. Use the menu or capsule instead.
-3. Speak in Italian. The orange bars respond to your microphone level. Purple shows Claude speaking. Gray means capture is off.
-4. Click the conversation bubble to open the transcript. Closing this window hides it. Click the microphone or use the shortcut to stop capture.
-
-Opening the app directly checks for an existing local voice server. If it is unavailable after two checks, Voce asks Terminal to run `claude voce` once. macOS may ask for permission to automate Terminal. You can start Claude yourself if you prefer. Run only one microphone client per session to avoid competing for replies.
+1. Open **Voce.app**. A running voice server is reused. Otherwise Voce requests a fresh tab in the current Terminal window and starts Claude Code there. If there is no Terminal window it opens one. The launcher checks the new tab before running a command. It uses the running Cua Driver, or System Events if the driver is unavailable. macOS may require Automation or Accessibility permission.
+2. Allow microphone access when prompted. Listening starts automatically once the local services are available. The chat window can stay closed.
+3. Speak in Italian. The capsule shows microphone activity in orange and Claude speaking in purple. Click the conversation bubble for the transcript or use **Prova audio** to test speech playback.
+4. Toggle pause with **Control + Option + Space** or the microphone button. Closing the transcript leaves the current listening state unchanged. A fresh launch starts listening again.
 
 ## Recovery
 
 - **In attesa di Claude Code** — Check that Claude Code is running and that the Voce MCP server is connected. Choose *Avvia assistente* from the menu to try again.
 - **Parakeet…** — The speech service is unavailable or still loading. Ask Claude to call `voce_apri` again to start the service if it is down.
-- **Riconnetti** — Reloads the local interface. The app preserves a deliberate pause. A detected change of Claude session or system sleep switches listening off.
+- **Riconnetti** — Restarts the audio connection. The app preserves a deliberate pause. A detected change of Claude session or system sleep switches listening off.
 - **Esci da Voce** — Quits the client. Claude Code and its services have their own lifecycle.
 
 ## What runs where
 
-Swift owns the menu, shortcut, status capsule, permission checks and health probes. WebKit hosts the existing microphone page and audio pipeline. The bridge sends states and a numeric microphone level to the capsule. It does not forward transcripts or raw audio to Swift. The page still uses the services described in the [privacy notes](SETUP.md#privacy-and-permissions).
+Swift owns the menu, capsule, transcript, AVAudioEngine capture and playback. The Mac client uses a local adaptive audio threshold, keeps the start of each phrase and converts input to mono 16 kHz. Short commands use 340 ms of silence, longer speech 460 ms and Notes dictation up to 1.1 seconds. ElevenLabs PCM is streamed at 24 kHz. A failed stream can fall back to whole-response playback.
 
-The client accepts only the main local page on port 8770 and denies WebKit camera requests. A trusted local process must own this port. The origin check alone cannot authenticate a process on your own Mac.
+Parakeet, the router and Claude Code use the same local APIs as the Safari fallback. Safari retains Silero and the Web Audio implementation. The desktop client does not depend on WebKit. See the [privacy notes](SETUP.md#privacy-and-permissions). The local status file in ~/Library/Caches/com.lemons.voce contains no audio or transcripts.
 
-## Checks for contributors
+## Contributors
 
-Run `scripts/test-mac.sh` with Swift and Node available. It exercises the connection state, URL checks, the browser page with a simulated microphone, and interruptions during a pending microphone request. Run the separate WebKit smoke test only when the local voice page is available. The test denies media capture.
-
-```bash
-mkdir -p build
-swiftc macos/Voce/Connection.swift tests/mac/webkit/main.swift -o build/webkit-test
-build/webkit-test
-```
+Read [AGENTS.md](../AGENTS.md) for the release workflow. The app menu reports the installed commit. Use scripts/build-mac.sh for local testing only. The installer will reject changed source files, a mismatched release tip or a different remote.

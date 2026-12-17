@@ -41,7 +41,7 @@ python3 scripts/setup.py --check
 python3 scripts/setup.py --install
 ```
 
-The check reports missing prerequisites and existing user registrations or skills that conflict. The installer uses `claude mcp add` with user scope. It copies the two skills into `~/.claude/skills` and writes the actual checkout path into the voice hooks. Keep the checkout in place. If you already have different tools called `mani` or `voce`, review the reported paths before migrating them.
+The check reports missing prerequisites and existing user registrations or skills that conflict. The installer uses `claude mcp add` with user scope. It links the two skills under `~/.claude/skills` directly to the checkout. Keep the checkout in place. If you already have different tools called `mani` or `voce`, review the reported paths before migrating them.
 
 The equivalent MCP registrations are shown here for reference. The installer also handles the skills.
 
@@ -62,7 +62,7 @@ python3 scripts/check_mcp.py
 The check requests MCP initialization and tool discovery. It never clicks, types or opens the microphone. Look for `voce_apri`, `voce_ascolta`, `voce_rispondi` and the Mani tools `list_windows`, `get_window_state` and `run_steps`.
 
 1. In Claude Code, type *“Parliamo a voce”*.
-2. In Voce.app, click the capsule microphone. In Safari, click **Parla** and allow microphone access. If Parakeet is still loading, wait for the first download and try again.
+2. In Voce.app, wait for the listening indicator. In Safari, click **Parla** and allow microphone access. If Parakeet is still loading, wait for the first download and try again.
 3. Say *“Apri Safari”*. The app should come forward without a spoken receipt.
 4. Ask *“Che cosa puoi fare?”*. During playback, say *“Aspetta”*. The audio should stop. A Mac action already in progress may still finish.
 5. Use the capsule microphone or press **Chiudi** on the microphone page to stop listening. Exit Claude Code when done. To stop the Mani daemon, run `src/hands/cua-mani off`.
@@ -77,4 +77,4 @@ The check requests MCP initialization and tool discovery. It never clicks, types
 
 ## Updating
 
-Router and local rule edits reload on a subsequent request. Reload the microphone page for HTML changes. Changes to `voce_stt.py` require a new transcription service process. Reconnecting Voce alone may reuse an existing service. End the voice session before restarting the service or rebooting. If skill files changed, compare them with your installed copies first. The installer preserves local edits.
+Router and local rule edits reload on a subsequent request. Reload the microphone page for HTML changes. Changes to `voce_stt.py` require a new transcription service process. Reconnecting Voce alone may reuse an existing service. End the voice session before restarting the service or rebooting. Skills are linked to the checkout. Restart Claude Code to load updates.

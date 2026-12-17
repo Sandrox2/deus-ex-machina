@@ -6,7 +6,6 @@ import platform
 import shutil
 import subprocess
 import sys
-import shlex
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = Path.home()
@@ -24,13 +23,6 @@ def servers():
         "voce": [shutil.which("uv") or "uv", "run", "--script", str(ROOT / "src/voice/voce_mcp.py")],
         "mani": [str(ROOT / "src/hands/cua-mani"), "mcp"],
     }
-
-
-def skill(name):
-    template = (ROOT / "skills" / name / "SKILL.md").read_text()
-    # YAML single-quoted command containing a shell-quoted absolute path.
-    hook = shlex.quote(str(ROOT / "src/hands/voce_focus.py")).replace("'", "''")
-    return template.replace('"$HOME/deus-ex-machina/src/hands/voce_focus.py"', hook)
 
 
 def prepare():
@@ -75,8 +67,7 @@ def issues():
     existing = installed()
     for name, cmd in servers().items():
         target = SKILLS / name
-        if target.is_symlink() or (target.exists() and
-                (not (target / "SKILL.md").is_file() or (target / "SKILL.md").read_text() != skill(name))):
+        if (target.exists() or target.is_symlink()) and target.resolve() != (ROOT / "skills" / name).resolve():
             yield f"Different skill already present: {target}"
         if name in existing:
             item = existing[name]
@@ -89,9 +80,8 @@ def install():
     for name, cmd in servers().items():
         target = SKILLS / name
         if not target.exists():
-            target.mkdir(parents=True)
-            with (target / "SKILL.md").open("x") as f:
-                f.write(skill(name))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.symlink_to(ROOT / "skills" / name, target_is_directory=True)
         if name not in existing:
             subprocess.run(["claude", "mcp", "add", name, "-s", "user", "--", *cmd], check=True)
         print(f"Ready: {name}")

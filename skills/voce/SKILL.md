@@ -6,13 +6,13 @@ hooks:
     - matcher: "^(Bash|mcp__mani__(bring_to_front|launch_app|click|double_click|right_click|scroll|drag|move_cursor|type_text|set_value|press_key|hotkey|invoke_menu|run_steps))$"
       hooks:
         - type: command
-          command: 'python3 "$HOME/deus-ex-machina/src/hands/voce_focus.py"'
+          command: 'python3 "$HOME/.claude/skills/voce/voce_focus.py"'
           timeout: 5
   PostToolUse:
     - matcher: "^mcp__mani__launch_app$"
       hooks:
         - type: command
-          command: 'python3 "$HOME/deus-ex-machina/src/hands/voce_focus.py"'
+          command: 'python3 "$HOME/.claude/skills/voce/voce_focus.py"'
           timeout: 5
 description: Conversazione a voce con l'utente attraverso l'MCP «voce» (Parakeet trascrive in locale sul Mac, la voce che l'utente sente dice parola per parola le risposte di Claude, il cervello è questa sessione di Claude Code). Regole del giro, dei tempi e di come si parla. Usare SEMPRE quando l'utente dice "parliamo a voce", "modalità voce", "voce", "apri la voce", "parliamoci", "conversazione a voce", o quando una frase arriva da voce_ascolta / voce_rispondi. NON per la sola lettura ad alta voce delle risposte in chat.
 ---
@@ -24,7 +24,7 @@ Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (me
 ## Il giro
 
 1. Se hai un'altra modalità che legge le risposte ad alta voce, spegnila: sennò parlano in due.
-2. `voce_apri`: apre Voce.app se installata o la pagina in Safari. In Voce.app l'utente attiva il microfono dalla capsula o con Ctrl+Opzione+Spazio. In Safari preme **Parla**. Rispetta sempre la pausa.
+2. `voce_apri`: apre Voce.app se installata o la pagina in Safari. Voce.app avvia il microfono al lancio dopo il consenso. Il pulsante della capsula e Ctrl+Opzione+Spazio controllano la pausa. In Safari preme **Parla**. Rispetta sempre la pausa.
 3. `voce_ascolta`: aspetta la prima frase.
 4. Ogni frase ricevuta è un messaggio dell'utente in chat: stesse regole del tuo `CLAUDE.md`, stessi strumenti, stesse conferme.
 5. **Comando visibile sul Mac riuscito → `voce_ascolta()` in silenzio.** Quando serve parlare, `voce_rispondi(testo)` dice la risposta e aspetta già la frase dopo.
