@@ -1,5 +1,6 @@
 """The scene travels with each phrase: compact, trimmed of secrets, and never blocking the phrase."""
 import asyncio
+import collections
 import ast
 import json
 import queue
@@ -58,9 +59,9 @@ class Eyes(unittest.TestCase):
 
     def test_phrase_carries_scene(self):
         log = Mock()
-        ns = functions("voice/voce_mcp.py", {"prendi_frasi", "scena_della_frase", "guarda_per_la_frase"},
+        ns = functions("voice/voce_mcp.py", {"prendi_frasi", "scena_della_frase", "guarda_per_la_frase", "fatte_sul_mac"},
                        asyncio=asyncio, queue=queue, time=time, threading=threading, registra=log,
-                       richieste=queue.Queue(), ultima_scena=None,
+                       richieste=queue.Queue(), ultima_scena=None, fatte=collections.deque(maxlen=5),
                        occhi=SimpleNamespace(scena=lambda: {"app": "Note"}, descrivi=lambda s: "davanti Note"))
         ns["richieste"].put("chiudi questa")
         ns["guarda_per_la_frase"]()
@@ -75,6 +76,15 @@ class Eyes(unittest.TestCase):
         start = time.monotonic()
         self.assertEqual(asyncio.run(ns["prendi_frasi"](0)), "apri Safari")
         self.assertLess(time.monotonic() - start, 1.5)
+
+        ns["occhi"].scena = lambda: {}                        # what the router did alone reaches Claude once
+        ns["fatte"].append((time.monotonic(), "Apri Safari", "safari"))
+        ns["fatte"].append((time.monotonic() - 300, "Scorri", "scroll"))
+        ns["richieste"].put("fai il login")
+        self.assertEqual(asyncio.run(ns["prendi_frasi"](0)), "fai il login\n[Eseguite sul Mac senza passare da te, "
+                         "prima di questa frase: «Apri Safari» (safari)]")
+        ns["richieste"].put("grazie")
+        self.assertEqual(asyncio.run(ns["prendi_frasi"](0)), "grazie")
 
 
 if __name__ == "__main__":

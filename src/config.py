@@ -32,6 +32,7 @@ DEFAULT = {
         "github": "https://github.com/",
         "utilizzo di claude": "https://claude.ai/settings/usage", "uso di claude": "https://claude.ai/settings/usage",
     },
+    "parole": [],            # nomi propri e sigle che dici spesso: la seconda lettura li scrive giusti
     "notion_pagine": {},     # titolo della pagina -> id di 32 caratteri (aperta con notion://)
     "sinonimi_pagine": {},   # titolo della pagina -> come la si chiama a voce (aiuta Jev e Gemini)
 }

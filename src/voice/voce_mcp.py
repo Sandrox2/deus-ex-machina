@@ -9,7 +9,7 @@ Registrazione: claude mcp add voce -s user -- uv run --script <percorso di quest
 Pagina su http://127.0.0.1:8770, solo su questo Mac. Le chiavi restano qui (variabili d'ambiente o file
 indicato da VOCE_ENV_FILE); al browser va un token per una conversazione.
 """
-import asyncio, errno, json, os, queue, re, select, shutil, socket, subprocess, sys, threading, time
+import asyncio, collections, errno, json, os, queue, re, select, shutil, socket, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -122,6 +122,7 @@ STRUMENTO = {
 
 richieste: "queue.Queue[str]" = queue.Queue()   # dalla pagina a Claude
 risposte: "queue.Queue[tuple[str, bool]]" = queue.Queue()  # da Claude alla pagina: (testo, sta ancora lavorando)
+fatte: "collections.deque[tuple[float, str, str]]" = collections.deque(maxlen=5)  # eseguite sul Mac senza Claude
 avviato = threading.Event()
 server = None                # il server della pagina, finché questa sessione tiene la voce
 ceduta = threading.Event()   # un'altra sessione di Claude ha preso la voce
@@ -213,7 +214,17 @@ async def prendi_frasi(attesa: float) -> "str | None":
             break
     testo = " … ".join(f for f in frasi if f)
     registra("ascolto_preso", testo)
-    return testo + await scena_della_frase()
+    return testo + fatte_sul_mac() + await scena_della_frase()
+
+
+def fatte_sul_mac() -> str:
+    """Le frasi che lo smistatore ha eseguito da solo dall'ultimo ascolto: Claude non le ha ricevute."""
+    adesso, righe = time.monotonic(), []
+    while fatte:
+        quando, frase, azione = fatte.popleft()
+        if adesso - quando < 120:
+            righe.append(f"«{frase}» ({azione})")
+    return f"\n[Eseguite sul Mac senza passare da te, prima di questa frase: {'; '.join(righe)}]" if righe else ""
 
 
 def nuova_sessione() -> dict:
@@ -332,6 +343,11 @@ class Gestore(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(mp3)))
                 self.end_headers()
                 self.wfile.write(mp3)
+            elif self.path == "/locale":  # dalle orecchie: frase eseguita sul Mac senza Claude
+                frase = str(dati.get("testo") or "").strip()[:200] if isinstance(dati, dict) else ""
+                if frase:
+                    fatte.append((time.monotonic(), frase, str(dati.get("azione") or "locale")[:40]))
+                self._json({"ok": True})
             elif self.path == "/richiesta":
                 testo = dati.get("testo") if isinstance(dati, dict) else None
                 if not isinstance(testo, str) or not testo.strip():
@@ -416,14 +432,19 @@ mcp = FastMCP("voce", instructions=(
     "voce_ascolta() senza annuncio né conferma di riuscita. Non dire «fatto» né chiedere cosa fare dopo. "
     "Usa mani.run_steps per una sequenza breve e observe per verificarla. In Note per vedere la finestra "
     "usa include_accessibility_tree=false, include_screenshot=true, max_dimension=900. "
-    "launch_app apre in background: per mostrare usa bring_to_front. Proteggi la scheda Safari Voce, "
+    "A voce la finestra su cui lavori va davanti prima del primo clic (bring_to_front; launch_app apre in "
+    "background). Proteggi la scheda Safari Voce, "
     "cerca prima il pannello richiesto nelle schede già aperte. Prima di ritentare leggi la coda con "
     "voce_ascolta(attesa_secondi=0). Per un processo lungo usa il background e controlla le correzioni. "
     "Parla se l'utente fa una domanda, chiede un resoconto, serve una conferma o c'è un problema. "
     "Per parlare usa voce_rispondi, che aspetta già la prossima frase. "
     "Risposte da parlato: al massimo tre frasi, circa 40 parole; prima la cosa che conta, poi offri il dettaglio "
     "(«vuoi i dettagli?») invece di elencarlo; niente elenchi, percorsi di file, sigle, numeri lunghi. "
-    "Su un dubbio di interpretazione, rispondi alla lettura più probabile in una frase. "
+    "La trascrizione sbaglia, soprattutto le frasi corte: leggila a orecchio («see» è sì, «speed» è SPID, "
+    "«file login» è fai il login) e insieme alla scena. Se la lettura più probabile è un'azione che si annulla, "
+    "falla senza chiedere; mai chiedere di ripetere due volte di fila né di parlare più piano. "
+    "Una riga [Eseguite sul Mac senza passare da te: …] elenca le frasi che lo smistatore ha già eseguito da solo: "
+    "non rifarle, e se una era sbagliata rimedia. "
     "Solo per lavori diversi dai comandi sul Mac che durano più di qualche secondo: "
     "prima voce_rispondi(«ci lavoro», ascolta=False), poi il lavoro, poi "
     f"voce_rispondi con l'esito. Se voce_rispondi o voce_ascolta restituiscono più frasi unite da «…», {NOME} "

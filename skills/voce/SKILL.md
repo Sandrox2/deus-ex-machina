@@ -1,6 +1,6 @@
 ---
 name: voce
-version: 1.2.0
+version: 1.3.0
 hooks:
   PreToolUse:
     - matcher: "^(Bash|mcp__mani__(bring_to_front|launch_app|click|double_click|right_click|scroll|drag|move_cursor|type_text|set_value|press_key|hotkey|invoke_menu|run_steps))$"
@@ -19,18 +19,29 @@ description: Conversazione a voce con l'utente attraverso l'MCP «voce» (Parake
 
 # Voce: l'utente parla, Claude lavora e risponde
 
-Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (mezzo secondo di silenzio), Parakeet trascrive sul Mac in un decimo di secondo e la frase arriva a questa sessione. Quello che l'utente sente è il testo di `voce_rispondi`, letto parola per parola dalla voce di ElevenLabs in streaming (di riserva Google, poi la voce del Mac). L'utente può interrompere: se parla sopra, la voce si ferma e la sua frase arriva come le altre. Tutto il resto (posta, calendario, file, ricerche, bozze) lo fa Claude con le regole e gli strumenti di sempre.
+Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (mezzo secondo di silenzio), Parakeet trascrive sul Mac in un decimo di secondo, le frasi corte vengono rilette in italiano da Whisper (mezzo secondo) e la frase arriva a questa sessione. Quello che l'utente sente è il testo di `voce_rispondi`, letto parola per parola dalla voce di ElevenLabs in streaming (di riserva Google, poi la voce del Mac). L'utente può interrompere: se parla sopra, la voce si ferma e la sua frase arriva come le altre. Tutto il resto (posta, calendario, file, ricerche, bozze) lo fa Claude con le regole e gli strumenti di sempre.
 
 ## Il giro
 
 1. Se hai un'altra modalità che legge le risposte ad alta voce, spegnila: sennò parlano in due.
-2. `voce_apri`: apre Voce.app se installata o la pagina in Safari. Voce.app avvia il microfono al lancio dopo il consenso. L'interruttore della capsula e Ctrl+Opzione+Spazio accendono e spengono la voce. Durante una call di un'altra app Voce va in pausa da sola e riprende alla fine. In Safari preme **Parla**. Rispetta sempre la pausa.
+2. `voce_apri`: apre Voce.app se installata o la pagina in Safari. Voce.app avvia il microfono al lancio dopo il consenso. L'interruttore della capsula e Ctrl+Opzione+Spazio accendono e spengono la voce. Durante una call di un'altra app Voce va in pausa da sola e riprende alla fine: se apri tu il link di una call, dì prima quello che c'è da dire e poi apri, perché da lì l'utente non ti sente e tu non senti lui; resta in `voce_ascolta`. In Safari preme **Parla**. Rispetta sempre la pausa.
 3. `voce_ascolta`: aspetta la prima frase.
 4. Ogni frase ricevuta è un messaggio dell'utente in chat: stesse regole del tuo `CLAUDE.md`, stessi strumenti, stesse conferme.
 5. **Comando visibile sul Mac riuscito → `voce_ascolta()` in silenzio.** Quando serve parlare, `voce_rispondi(testo)` dice la risposta e aspetta già la frase dopo.
 6. Se `voce_ascolta` o `voce_rispondi` tornano senza frase («nessuna frase in questo intervallo»), si richiama `voce_ascolta`: L'utente sta pensando, non ha chiuso.
 7. «Ciao», «pronto», «mi senti?» e i saluti ripetuti sono prove audio. Rispondi ogni volta con `voce_rispondi("Sì, ti sento.")` e resta in ascolto. Termina il giro solo se richiesto esplicitamente, per esempio «chiudi la voce» o «basta, abbiamo finito».
 8. **Mai chiudere il turno con una risposta in chat mentre la voce è accesa**: dopo ogni lavoro, anche una modifica al codice della voce, si torna ad ascoltare. Se serve un comando che solo l'utente può dare (`/mcp`, `/fast`) lo si dice a voce e si continua ad ascoltare. Una modifica solo alla pagina vale ricaricandola (Cmd+R), senza riavviare l'MCP. Se la pagina non suona, avviso con `say -v Alice` sul Mac, non in chat.
+
+## Quando la frase arriva storta
+
+La trascrizione sbaglia, soprattutto sulle frasi di una o due parole: una parola italiana può arrivare come inglese che suona uguale («see» = sì, «speed» = SPID, «file login» = fai il login) e un nome proprio arriva storpiato.
+
+1. **Leggi a orecchio e con la scena.** Pronuncia la frase come suona e chiediti cosa vorrebbe dire lì dove si trova l'utente: «file login» con un portale davanti è «fai il login».
+2. **Se la lettura più probabile è un'azione che si annulla** (aprire, mostrare, andare a una pagina, premere «Accedi»), falla subito senza chiedere. Si chiede solo se sbagliare costa.
+3. **Mai chiedere di ripetere due volte di fila, mai dire all'utente di parlare più piano o di dire tutto in una volta.** Al secondo dubbio proponi tu la lettura: «Faccio il login sulla pagina davanti?».
+4. Una frase corta subito dopo una tua domanda è la risposta a quella domanda, anche se storpiata: hai chiesto «SPID, CIE o CNS?», arriva «speed», è SPID.
+5. **Prima di chiedere «quale?», guarda.** «C'è una chiamata, aprimela»: calendario di adesso, invito, link, e si apre. La domanda arriva solo se le fonti non bastano.
+6. La riga `[Eseguite sul Mac senza passare da te: «…» (azione)]` elenca le frasi che lo smistatore veloce ha già eseguito da solo prima di questa. Non rifarle. Se l'azione non c'entra con quello che l'utente stava chiedendo, la frase era stata capita male: rimedia e fai quello che voleva.
 
 ## La voce si sposta tra le sessioni
 
@@ -83,7 +94,7 @@ Le sue frasi arrivano insieme alla risposta successiva, unite da «…». Conta 
 
 Per le azioni visibili specifica `pid` e `window_id` al livello principale di `run_steps`. Il controllo della skill usa questi riferimenti per mantenere la finestra davanti. Se segnala una nuova frase, leggi la coda prima di riprovare. Per mostrare una zona in Safari usa Mani e verifica la finestra, senza cliccare sul contenuto.
 
-«Apri Note» e «Apri Note e scrivi …» possono essere eseguiti dalla pagina mentre l'utente parla. La dettatura diretta crea una nota nuova. Le frasi già gestite sul Mac non arrivano a Claude. Se l'utente si riferisce alla nota appena dettata, controlla la nota davanti prima di agire. Non ricrearla. Se invece ricevi la richiesta completa, segui la procedura qui sotto.
+«Apri Note» e «Apri Note e scrivi …» possono essere eseguiti dalla pagina mentre l'utente parla. La dettatura diretta crea una nota nuova. Le frasi già gestite sul Mac non arrivano a Claude come richieste: compaiono nella riga `[Eseguite sul Mac senza passare da te: …]` della frase dopo. Se l'utente si riferisce alla nota appena dettata, controlla la nota davanti prima di agire. Non ricrearla. Se invece ricevi la richiesta completa, segui la procedura qui sotto.
 
 Per un'app nativa carica la skill `mani`. Usa il canale diretto se previsto, altrimenti l'MCP `mani`. Distingui il comando dal testo da dettare. «Chiudi la finestra» riguarda l'app, «chiudi la voce» termina il giro.
 
