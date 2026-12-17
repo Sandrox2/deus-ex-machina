@@ -15,7 +15,7 @@ LUNGA = 8.0   # oltre la seconda lettura costa troppo e Parakeet ha abbastanza c
 # Segni di una lingua sbagliata in una frase più lunga di BREVE.
 INCERTO = re.compile(r"\b(?:well|the|pretty|you|up is|screen|scream|counter|place of|please|file you|open|write|i'm|"
                      r"it's|what|with|yeah|bye|abre|essa|fácil|obrigado|você|gracias|por favor)\b|[ãõñ¿¡]", re.I)
-RIEMPITIVI = {"mm", "mmm", "mh", "mhm", "hm", "hmm", "um", "uh", "uhm", "ehm", "em", "eh", "ah", "oh"}
+RIEMPITIVI = {"m", "mm", "mmm", "mh", "mhm", "hm", "hmm", "um", "uh", "uhm", "ehm", "em", "eh", "ah", "oh"}
 # Frasi che Whisper scrive quando non c'è niente da sentire.
 INVENTATE = {"grazie", "grazie a tutti", "grazie mille", "grazie per l attenzione", "grazie per la visione",
              "grazie per l ascolto", "ciao", "ciao a tutti", "a presto", "alla prossima", "buona visione",

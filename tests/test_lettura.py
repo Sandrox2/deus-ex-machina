@@ -45,7 +45,7 @@ class Reading(unittest.TestCase):
         self.assertEqual(l.scegli("C", "C."), "C.")
 
     def test_fillers(self):
-        for text in ("Mm mm.", "Ehm", "Um, uh", "Hmm."):
+        for text in ("Mm mm.", "Ehm", "Um, uh", "Hmm.", "M m m m"):
             self.assertTrue(l.riempitivo(text), text)
         for text in ("", "Sì", "Ok", "No", "Mm, apri Safari", "Okay, it's um"):
             self.assertFalse(l.riempitivo(text), text)
