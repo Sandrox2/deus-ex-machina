@@ -12,6 +12,7 @@ import AVFoundation
     var queuedAt: Date?
     var launchAttempt = 0
     var triedRecovery = false
+    var healthySince: Date?
     var stale = false
     var modelFailed = false
     var item: NSStatusItem!
@@ -223,12 +224,20 @@ import AVFoundation
                     if queuedAt == nil { queuedAt = Date() }
                 } else { queuedAt = nil }
                 stale = queuedAt.map { Date().timeIntervalSince($0) > 5 } ?? false
-                if let c = conversation, Date().timeIntervalSince(c.audio.lastFrame) > 4 {
-                    if triedRecovery { fail("Nessun segnale dal microfono. Controlla l’ingresso."); return }
-                    triedRecovery = true
-                    resetPage()
-                    state.pageReady = true
-                }
+                if let c = conversation {
+                    let quiet = Date().timeIntervalSince(c.audio.lastFrame)
+                    if quiet > 4 {
+                        healthySince = nil
+                        if triedRecovery { fail("Nessun segnale dal microfono. Controlla l’ingresso."); return }
+                        triedRecovery = true
+                        resetPage()
+                        state.pageReady = true
+                    } else if quiet < 1 {
+                        // One recovery per incident: ten steady seconds make the next device change a new one.
+                        if let since = healthySince { if Date().timeIntervalSince(since) > 10 { triedRecovery = false } }
+                        else { healthySince = Date() }
+                    }
+                } else { healthySince = nil }
             } else if waitingForLaunch && Date() >= launchAfter {
                 launchError("Claude non risponde. Controlla il pannello di Terminale.")
             } else if launchWhenOffline && failures >= 1 && q == nil && Date() >= launchAfter {

@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.3.3 · 17 December 2026
+
+- Keep listening when AirPods or another audio device connects. macOS stops the audio engine on a device change; Voce now reopens the microphone on the new device and follows its sample rate. The no-signal check allows one recovery per incident instead of one per session.
+
 ## 0.3.2 · 17 December 2026
 
 - Hear the built-in microphone again. With echo cancellation on, a MacBook microphone arrives as nine channels and the conversion to mono produced silence, so Voce showed "In ascolto" without ever detecting speech. Voce now reads the processed first channel.
