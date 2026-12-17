@@ -1,0 +1,25 @@
+#!/bin/sh
+# Mani di Claude Code: Cua Driver, demone «bounded» con il manifest in ~/.cua-driver/manifest-mani.yaml.
+#   cua-mani mcp    avvia il demone se serve e fa da server MCP (lo lancia Claude Code)
+#   cua-mani on     avvia solo il demone          cua-mani off   lo ferma
+#   cua-mani stato  dice se è acceso
+CUA=/Applications/CuaDriver.app/Contents/MacOS/cua-driver
+SOCK="$HOME/.cua-driver/mani.sock"
+PID="$HOME/.cua-driver/mani.pid"
+MAN="$HOME/.cua-driver/manifest-mani.yaml"
+acceso() { "$CUA" status --socket "$SOCK" >/dev/null 2>&1; }
+accendi() {
+  acceso && return 0
+  nohup "$CUA" serve --socket "$SOCK" --pid-file "$PID" --permission-mode bounded \
+    --capability-manifest "$MAN" --approve-capability-manifest \
+    --no-automation-prompts --no-permissions-gate >"$HOME/.cua-driver/mani.log" 2>&1 &
+  i=0; while [ $i -lt 40 ]; do acceso && return 0; sleep 0.25; i=$((i+1)); done
+  echo "Il demone delle mani non parte: vedi ~/.cua-driver/mani.log" >&2; return 1
+}
+case "$1" in
+  mcp)   accendi && exec "$CUA" mcp --socket "$SOCK" ;;
+  on)    accendi && echo "mani accese" ;;
+  off)   "$CUA" stop --socket "$SOCK" 2>/dev/null; echo "mani spente" ;;
+  stato) acceso && echo "accese" || echo "spente" ;;
+  *)     echo "uso: cua-mani mcp|on|off|stato" ;;
+esac

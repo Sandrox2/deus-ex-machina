@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voce · Claude</title>
+<style>
+  :root { --arancio: #e8590c; --viola: #6741d9; --testo: #1d1d1f; --grigio: #6e6e73; --fondo: #fbf8f4; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, system-ui, sans-serif; background: var(--fondo); color: var(--testo); }
+  main { max-width: 720px; margin: 0 auto; padding: 40px 24px; }
+  h1 { font-family: Georgia, serif; font-weight: 600; font-size: 32px; margin: 0 0 4px; }
+  .sotto { color: var(--grigio); margin: 0 0 28px; font-size: 15px; }
+  .comandi { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 20px; }
+  button { font: inherit; font-size: 16px; border: 0; border-radius: 999px; padding: 12px 22px; cursor: pointer; }
+  #parla { background: var(--arancio); color: #fff; font-weight: 600; }
+  #parla.attivo { background: var(--testo); }
+  #spia { width: 14px; height: 14px; border-radius: 50%; background: #ddd; transition: background .1s; }
+  #spia.parli { background: var(--arancio); }
+  #spia.parlo { background: var(--viola); }
+  #stato { color: var(--grigio); font-size: 14px; min-height: 20px; margin-bottom: 16px; }
+  #righe { display: flex; flex-direction: column; gap: 10px; }
+  .riga { padding: 10px 14px; border-radius: 12px; line-height: 1.45; font-size: 16px; max-width: 90%; }
+  .user { background: #fff; border: 1px solid #e6e6e6; align-self: flex-end; }
+  .model { background: #fff3ea; align-self: flex-start; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Voce</h1>
+  <p class="sotto">Parakeet trascrive sul Mac. Per dettare una nuova nota, di’ «Apri Note e scrivi…».</p>
+  <div class="comandi">
+    <button id="parla">Parla</button>
+    <span id="spia" title="arancio: parli tu · viola: parla Claude"></span>
+  </div>
+  <div id="stato"></div>
+  <div id="righe"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.wasm.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/bundle.min.js"></script>
+<script>
+// Orecchie locali: VAD Silero nel browser capisce quando l'utente ha finito, Parakeet (porta 8771) trascrive,
+// la frase va all'MCP «voce» e a Claude. Le risposte arrivano da /risposta e la voce le dice a pezzi.
+const $ = (id) => document.getElementById(id);
+const STT = "http://127.0.0.1:8771";
+let mic = null, attivo = false, ctxAudio = null, fineCoda = 0, parlo = false;
+let fonti = [], riproduzione = null, ultimaRisposta = "", inizioDurante = false;
+let sessioneVoce = 0;
+let rispostaInAttesa = null;
+let ultimaFrase = "";
+let dettatura = null;
+const inCorso = new Set();
+
+// Silero consegna i frame prima di onSpeechStart. Mantieni anche l'attacco della frase.
+function ascoltoLive(sessione, disponibile) {
+  const prima = [];
+  return {
+    onFrameProcessed: (_, frame) => {
+      if (!attivo || sessione !== sessioneVoce || !disponibile) return;
+      prima.push(frame.slice());
+      if (prima.length > 8) prima.shift();
+      const d = dettatura;
+      if (!d || d.ferma || d.n + frame.length > d.audio.length) return;
+      d.audio.set(frame, d.n);
+      d.n += frame.length;
+      if (d.invio || d.n < d.prossimo) return;
+      d.prossimo = d.n + 6400;
+      d.invio = fetch(d.url + "parziale", { method: "POST", body: d.audio.slice(0, d.n) })
+        .then(r => { if (!r.ok) throw Error(); return r.json(); })
+        .then(esito => {
+          if (d !== dettatura || sessione !== sessioneVoce) return;
+          if (esito.avviso) { d.ferma = true; stato(esito.avviso); }
+          if (!d.pausa && /\bapri(?:mi)?\s+note\b/i.test(esito.testo)) {
+            mic.setOptions({ redemptionMs: 1100 });
+            d.pausa = true;
+          }
+          if (esito.testo) d.riga.textContent = esito.testo;
+          // Non continuare a ritrascrivere una conversazione ordinaria.
+          if (d.n > 32000 && !esito.gestita && !/\bapri(?:mi)?\b/i.test(esito.testo)) d.ferma = true;
+        })
+        .catch(() => { d.ferma = true; })
+        .finally(() => { d.invio = null; });
+    },
+    onSpeechStart: () => {
+      inizioDurante = parlo;
+      if (!parlo) spia("parli");
+      if (!disponibile || parlo || !attivo || sessione !== sessioneVoce) return;
+      const id = crypto.randomUUID().replaceAll("-", "");
+      const d = { url: STT + "/live/" + id + "/", audio: new Float32Array(16000 * 20),
+                  n: 0, prossimo: 16000, riga: aggiungi("user", "…") };
+      for (const f of prima) { d.audio.set(f, d.n); d.n += f.length; }
+      dettatura = d;
+      inCorso.add(d);
+    },
+    onVADMisfire: () => {
+      if (dettatura) { dettatura.riga.remove(); inCorso.delete(dettatura); dettatura = null; }
+      spia(parlo ? "parlo" : "");
+    },
+  };
+}
+
+function fermaDettature() {
+  for (const d of inCorso) {
+    fetch(d.url + "stop", { method: "POST", keepalive: true }).catch(() => {});
+  }
+  dettatura = null;
+  inCorso.clear();
+}
+window.addEventListener("pagehide", fermaDettature);
+
+function stato(t) { $("stato").textContent = t; }
+let letturaCoda = 0;
+async function segnalaAttesa(sessione) {
+  const turno = ++letturaCoda;
+  const avviso = "Il microfono è attivo. Claude deve ancora leggere la tua frase.";
+  while (attivo && sessione === sessioneVoce && turno === letturaCoda) {
+    await new Promise(ok => setTimeout(ok, 1200));
+    if (!attivo || sessione !== sessioneVoce || turno !== letturaCoda) return;
+    try {
+      const r = await fetch("/coda", { cache: "no-store" });
+      if (!r.ok) return;
+      const { in_attesa } = await r.json();
+      if (!attivo || sessione !== sessioneVoce || turno !== letturaCoda) return;
+      if (!in_attesa) {
+        if ($("stato").textContent === avviso) stato("Frase ricevuta da Claude.");
+        return;
+      }
+      stato(avviso);
+    } catch { return; }
+  }
+}
+function aggiungi(classe, testo) {
+  const d = document.createElement("div");
+  d.className = "riga " + classe; d.textContent = testo;
+  $("righe").prepend(d); return d;
+}
+function spia(c) { $("spia").className = c || ""; }
+
+async function avvia() {
+  stato("Collegamento…");
+  ctxAudio = ctxAudio || new AudioContext({ sampleRate: 24000 });  // creato al clic: Safari lo lascia suonare
+  ctxAudio.resume().catch(() => {});
+  const pronto = await fetch(STT + "/stato").then((r) => r.json()).catch(() => ({ pronto: false }));
+  if (!pronto.pronto) { stato("Parakeet non è acceso o sta ancora caricando: riprova tra qualche secondo."); return; }
+  const sessione = ++sessioneVoce;
+  ultimaFrase = "";
+  mic = await vad.MicVAD.new({
+    model: "v5",
+    baseAssetPath: "https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/",
+    onnxWASMBasePath: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/",
+    getStream: () => navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    }),
+    positiveSpeechThreshold: 0.5,
+    negativeSpeechThreshold: 0.35,
+    redemptionMs: 450,      // mezzo secondo di silenzio = frase finita (al massimo della velocità)
+    preSpeechPadMs: 250,
+    minSpeechMs: 200,
+    ...ascoltoLive(sessione, pronto.note_live),
+    onSpeechRealStart: () => { if (parlo) zittisciti(); spia("parli"); },  // l'utente parla sopra: Claude si ferma
+    onSpeechEnd: (audio) => {
+      if (!attivo || sessione !== sessioneVoce) return;
+      spia(parlo ? "parlo" : "");
+      const d = dettatura;
+      dettatura = null;
+      if (d?.pausa) mic.setOptions({ redemptionMs: 450 });
+      manda(audio, parlo || inizioDurante, sessione, ultimaRisposta, d);
+    },
+  });
+  mic.start();
+  attivo = true;
+  $("parla").textContent = "Chiudi"; $("parla").classList.add("attivo");
+  stato(pronto.note_live ? "Collegato. Dettatura in Note attiva." : "Collegato. Parla pure.");
+  risposteClaude(sessione);
+}
+
+// Parole della frase che stanno anche nella risposta che Claude sta dicendo: se sono quasi tutte, è eco
+function eco(testo, risposta) {
+  // «No» ha due lettere. Anche «no, non aprire Note» può ripetere quasi tutta la risposta.
+  const inizio = testo.trim().toLowerCase().replace(/^[^\p{L}]+/u, "");
+  if (/^(no|non|stop|ferma|fermati|aspetta|annulla|basta|lascia stare)\b/u.test(inizio)) return false;
+  const parole = (t) => t.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/).filter((p) => p.length > 2);
+  const mie = new Set(parole(risposta)), sue = parole(testo);
+  if (!sue.length) return true;
+  return sue.filter((p) => mie.has(p)).length / sue.length >= 0.6;
+}
+
+async function manda(audio, mentreParlavo, sessione, risposta, d) {
+  const riga = d?.riga || aggiungi("user", "…");
+  try {
+    if (d) await d.invio;
+    if (!attivo || sessione !== sessioneVoce) return;
+    const r = await fetch(d ? d.url + "fine" : STT + "/prova", { method: "POST", body: audio });
+    if (!r.ok) throw Error("Trascrizione non disponibile");
+    const { testo, gestita, avviso } = await r.json();
+    if (avviso && attivo && sessione === sessioneVoce) stato(avviso);
+    if (!attivo || sessione !== sessioneVoce || !testo) { riga.remove(); return; }
+    if (mentreParlavo && eco(testo, risposta)) { riga.remove(); return; }
+    riga.textContent = testo;
+    ultimaFrase = testo;
+    if (gestita) return;  // Note ha già eseguito il gesto. Claude non deve ripeterlo.
+    if (!d) {  // frase detta mentre parlava Claude: passa anche lei dai comandi veloci sul Mac
+      const c = await fetch(STT + "/comando", { method: "POST", body: JSON.stringify({ testo }) })
+        .then((r) => r.ok ? r.json() : {}).catch(() => ({}));
+      if (c.avviso) stato(c.avviso);
+      if (c.gestita) return;
+    }
+    const invio = await fetch("/richiesta", { method: "POST", body: JSON.stringify({ testo }) });
+    if (!invio.ok) stato("La frase non è arrivata a Claude. Riprova.");
+    else segnalaAttesa(sessione);
+  } catch (e) { riga.textContent = "(trascrizione non riuscita)"; stato("Parakeet: " + e.message); }
+  finally { if (d) inCorso.delete(d); }
+}
+
+function zittisciti() {
+  riproduzione?.abort();
+  fonti.forEach((f) => { try { f.stop(); } catch {} });
+  fonti = [];
+}
+
+// Mentre parla Claude serve una voce più netta per interrompere (la sua eco non deve bastare)
+function soglie(durante) {
+  if (!mic) return;
+  mic.setOptions(durante ? { positiveSpeechThreshold: 0.8, negativeSpeechThreshold: 0.6 }
+                         : { positiveSpeechThreshold: 0.5, negativeSpeechThreshold: 0.35 });
+}
+
+// Voce a pezzi: PCM 16 bit 24 kHz dal server, suonato mentre arriva (Web Audio)
+async function diciFlusso(testo, signal) {
+  ctxAudio = ctxAudio || new AudioContext({ sampleRate: 24000 });
+  // Safari può lasciare resume() in sospeso per sempre: si aspetta al massimo 400 ms, poi voce intera
+  if (ctxAudio.state !== "running") {
+    await Promise.race([ctxAudio.resume().catch(() => {}), new Promise((ok) => setTimeout(ok, 400))]);
+    if (ctxAudio.state !== "running") throw new Error("audio fermo: " + ctxAudio.state);
+  }
+  const r = await fetch("/tts_flusso", { signal, method: "POST", body: JSON.stringify({ testo }) });
+  if (!r.ok || !r.body) throw new Error("flusso non disponibile");
+  const lettore = r.body.getReader();
+  let resto = null, ultima = null;
+  fineCoda = ctxAudio.currentTime + 0.12;
+  while (!signal.aborted) {
+    const { done, value } = await lettore.read().catch(() => ({ done: true }));
+    if (done || signal.aborted) break;
+    let b = value;
+    if (resto) { const u = new Uint8Array(resto.length + b.length); u.set(resto); u.set(b, resto.length); b = u; resto = null; }
+    const n = b.length >> 1;
+    if (b.length & 1) resto = b.slice(b.length - 1);
+    if (!n) continue;
+    const dv = new DataView(b.buffer, b.byteOffset, n * 2);
+    const buf = ctxAudio.createBuffer(1, n, 24000);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) ch[i] = dv.getInt16(i * 2, true) / 32768;
+    const src = ctxAudio.createBufferSource();
+    src.buffer = buf; src.connect(ctxAudio.destination);
+    fineCoda = Math.max(fineCoda, ctxAudio.currentTime + 0.02);
+    ultima = new Promise((ok) => { src.onended = ok; });
+    src.start(fineCoda); fineCoda += buf.duration; fonti.push(src);
+  }
+  if (signal.aborted) return;
+  if (!ultima) throw new Error("audio vuoto");
+  await ultima;
+  if (!signal.aborted) fonti = [];
+}
+
+async function diciIntera(testo, signal) {
+  const r = await fetch("/tts", { signal, method: "POST", body: JSON.stringify({ testo }) });
+  if (!r.ok) { stato("Voce non disponibile: la risposta è scritta qui sotto."); return; }
+  const blob = await r.blob();
+  if (signal.aborted) return;
+  const v = new Audio(URL.createObjectURL(blob));
+  try {
+    await new Promise((ok, ko) => {
+      v.onended = ok;
+      v.onerror = ko;
+      signal.addEventListener("abort", () => { v.pause(); ok(); }, { once: true });
+      v.play().catch(ko);
+    });
+  } finally { URL.revokeObjectURL(v.src); }
+}
+
+// Anche se una sessione di Claude ha ancora le istruzioni vecchie, lascia le ricevute
+// nella cronologia senza avviare la sintesi. Domande, problemi e conferme restano udibili.
+function soloRicevuta(testo, frase) {
+  const richiesta = frase.toLowerCase().trim();
+  if (/\?|\b(?:dimmi|avvisami|raccontami|confermi|confermami|leggimi|leggi|rispondi|che cosa|cosa hai|come)\b|perché|^hai fatto\b/u.test(richiesta)) return false;
+  const t = testo.toLowerCase().trim()
+    .replace(/\s*(?:vuoi altro|vuoi che legga qualche post|altro|cosa facciamo ora|che faccio adesso)\?$/u, "")
+    .replace(/\s*(?:ti basta così o aggiungo altro|cosa (?:cerco o apro|faccio|vedi)|dimmi cosa vuoi provare dopo[^?]*)\?*$/u, "")
+    .replace("l'app non gira più.", "")
+    .trim();
+  if (/\?|\b(?:non|ma|però|errore|problema|fallit[oa]|impossibile|attenzione|manca|serve|conferma|permesso|parzialmente|bloccato|vuoi|posso|procedo)\b/u.test(t)) return false;
+  if (/^(?:fatto|eseguito|cliccato|ricaricat[oa]|apert[oa]|chius[oa]|salvat[oa]|aggiornat[oa]|scritto|inserito|aggiunto)[.!\s]*$/u.test(t)) return true;
+  // Il nome o il testo dettato può essere arrivato in un secondo frammento.
+  if (/^fatto(?: e verificato)?[:.,!]\s*(?:nota\b|nuova nota\b|nella nota\b|ho (?:aperto|chiuso|scritto|aggiunto|inserito|cliccato|ricaricato|salvato)\b)/u.test(t)) return true;
+  if (/^(?:impostazioni|preferenze) .{1,35} apert[ei]\b/u.test(t) && /^(?:vpn|v pn|vu pienna|batteria|apri impostazioni)\b/u.test(richiesta)) return true;
+  if (/^ho (?:scrollato|scorso|selezionato la scheda)\b/u.test(t)) return true;
+  if (!/\b(?:apri|chiudi|crea|scrivi|aggiungi|inserisci|salva|vai|clicca|premi|ricarica|refresh|sposta|seleziona|scorri|scrolla|porta|riapri|incolla|cambia|mostra)\b/u.test(richiesta)) return false;
+  const azione = t.replace(/^ok[,!. ]+/u, "");
+  return /^(?:fatto\b|eseguito\b|ok$|(?:apro|riapro|porto|chiudo|ricarico|clicco)\b)/u.test(azione)
+    || /^ho (?:aperto|chiuso|scritto|aggiunto|inserito|cliccato|ricaricato|salvato)\b/u.test(azione)
+    || /^(?:note|safari|textedit|finder|la finestra|la nota) è (?:apert[oa]|chius[oa]|davanti|in primo piano)\b/u.test(azione)
+    || !azione;
+}
+
+// Mentre parla Claude il microfono resta acceso: se l'utente parla sopra, Claude si zittisce (barge-in)
+async function risposteClaude(sessione) {
+  while (attivo && sessione === sessioneVoce) {
+    try {
+      // Se si riapre durante la stessa attesa, due richieste concorrenti si rubano la risposta.
+      rispostaInAttesa ??= fetch("/risposta").then(r => r.json()).finally(() => { rispostaInAttesa = null; });
+      const { testo } = await rispostaInAttesa;
+      if (testo && attivo && sessione === sessioneVoce) {
+        aggiungi("model", testo);
+        if (soloRicevuta(testo, ultimaFrase)) continue;
+        ultimaRisposta = testo;
+        parlo = true; spia("parlo"); soglie(true);
+        riproduzione = new AbortController();
+        const { signal } = riproduzione;
+        try { await diciFlusso(testo, signal); }
+        catch (err) {
+          if (!signal.aborted) {
+            stato("Voce a pezzi: " + err.message + ". Uso la voce intera.");
+            await diciIntera(testo, signal).catch(() => {
+              if (!signal.aborted) stato("Audio non disponibile. La risposta è scritta qui sotto.");
+            });
+          }
+        }
+        await new Promise((ok) => setTimeout(ok, 250));  // coda dell'eco
+        if (sessione !== sessioneVoce) return;
+        riproduzione = null;
+        parlo = false; soglie(false); if ($("spia").className === "parlo") spia("");
+      }
+    } catch { await new Promise((ok) => setTimeout(ok, 1000)); }
+  }
+}
+
+async function chiudi() {
+  attivo = false;
+  sessioneVoce++;
+  fermaDettature();
+  zittisciti();
+  parlo = false;
+  if (mic) { await mic.destroy().catch(() => {}); mic = null; }
+  $("parla").textContent = "Parla"; $("parla").classList.remove("attivo");
+  spia(""); stato("Chiuso.");
+}
+
+$("parla").onclick = async () => {
+  $("parla").disabled = true;
+  try { if (attivo) await chiudi(); else await avvia(); }
+  catch (e) { await chiudi(); stato("Errore: " + e.message); }
+  finally { $("parla").disabled = false; }
+};
+</script>
+</body>
+</html>
