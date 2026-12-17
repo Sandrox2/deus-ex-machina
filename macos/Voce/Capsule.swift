@@ -48,12 +48,43 @@ final class Meter: NSView {
     }
 }
 
+// The system switch turns gray in a panel that never becomes key, so on and off look alike. Draw our own.
+final class Toggle: NSControl {
+    var on = false { didSet { if on != oldValue { needsDisplay = true; setAccessibilityValue(on) } } }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.checkBox)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        let radius = bounds.height / 2
+        (on ? NSColor(srgbRed: 1, green: 0.53, blue: 0.23, alpha: 1) : NSColor.white.withAlphaComponent(0.22)).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        let knob = bounds.height - 4
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: NSRect(x: on ? bounds.width - knob - 2 : 2, y: 2, width: knob, height: knob)).fill()
+    }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { _ = sendAction(action, to: target) }
+    }
+    override func accessibilityPerformPress() -> Bool { sendAction(action, to: target) }
+}
+
 final class Capsule: NSPanel {
     let text = NSTextField(labelWithString: "")
     let meter = Meter(frame: NSRect(x: 18, y: 10, width: 40, height: 26))
-    let mute = NSButton()
+    let power = Toggle(frame: NSRect(x: 182, y: 13, width: 36, height: 20))
+    let bubble = NSButton()
     var toggle: (() -> Void)?
     var expand: (() -> Void)?
+    private var heading = ""
+    private var caption: String?
+    private var captionEnds = Date.distantPast
+    private static let narrow: CGFloat = 110
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
@@ -79,20 +110,25 @@ final class Capsule: NSPanel {
         text.font = .systemFont(ofSize: 13.5, weight: .medium)
         text.textColor = .white
         text.lineBreakMode = .byTruncatingTail
+        text.autoresizingMask = [.width]
         surface.addSubview(meter)
         surface.addSubview(text)
-        for (button, x, action) in [(mute, 183, #selector(press)), (NSButton(), 222, #selector(openWindow))] {
-            button.frame = NSRect(x: x, y: 6, width: 34, height: 34)
-            button.isBordered = false
-            button.bezelStyle = .regularSquare
-            button.imagePosition = .imageOnly
-            button.image = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: "Conversazione")
-            button.contentTintColor = .white
-            button.target = self
-            button.action = action
-            button.toolTip = "Mostra la conversazione"
-            surface.addSubview(button)
-        }
+        // One switch for everything: off means Voce neither listens nor speaks and Mani cannot touch the Mac.
+        power.target = self
+        power.action = #selector(press)
+        power.autoresizingMask = [.minXMargin]
+        surface.addSubview(power)
+        bubble.frame = NSRect(x: 226, y: 6, width: 34, height: 34)
+        bubble.isBordered = false
+        bubble.bezelStyle = .regularSquare
+        bubble.imagePosition = .imageOnly
+        bubble.image = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: "Conversazione")
+        bubble.contentTintColor = .white
+        bubble.target = self
+        bubble.action = #selector(openWindow)
+        bubble.toolTip = "Mostra la conversazione"
+        bubble.autoresizingMask = [.minXMargin]
+        surface.addSubview(bubble)
         NotificationCenter.default.addObserver(self, selector: #selector(position),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         position()
@@ -101,35 +137,68 @@ final class Capsule: NSPanel {
         guard let screen = NSScreen.main else { return }
         setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.midX-frame.width/2, y: screen.visibleFrame.maxY-8))
     }
+    // What Voce understood, while you speak and for a moment after. An empty text clears it.
+    func caption(_ heard: String, final: Bool) {
+        caption = heard.isEmpty ? nil : heard
+        captionEnds = Date().addingTimeInterval(final ? 2.5 : 6)
+        layoutText()
+    }
+    private func layoutText() {
+        if caption != nil && Date() > captionEnds { caption = nil }
+        let shown = caption ?? heading
+        let font = NSFont.systemFont(ofSize: 13.5, weight: caption == nil ? .medium : .regular)
+        if text.stringValue != shown || text.font != font {
+            text.stringValue = shown
+            text.font = font
+            text.textColor = caption == nil ? .white : NSColor.white.withAlphaComponent(0.86)
+            // A long sentence keeps its latest words in view.
+            text.lineBreakMode = caption == nil ? .byTruncatingTail : .byTruncatingHead
+        }
+        let wanted = caption == nil ? Self.narrow
+            : max(Self.narrow, min(ceil((shown as NSString).size(withAttributes: [.font: font]).width) + 6, 400))
+        let width = 266 - Self.narrow + wanted
+        guard abs(frame.width - width) > 1 else { return }
+        let rect = NSRect(x: frame.midX - width/2, y: frame.minY, width: width, height: frame.height)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.12
+            animator().setFrame(rect, display: true)
+        }
+    }
     @objc func press() { toggle?() }
     @objc func openWindow() { expand?() }
     func update(_ label: String, activity: String, wantsMic: Bool, level: Double) {
         let speaking = activity == "output"
         let active = activity != "off"
-        let tint = speaking ? NSColor.systemPurple.blended(withFraction: 0.38, of: .white)! :
+        let waiting = activity == "ready"
+        let tint = speaking || label == "Claude occupato" ? NSColor.systemPurple.blended(withFraction: 0.38, of: .white)! :
+            activity == "deaf" ? NSColor(srgbRed: 1, green: 0.36, blue: 0.33, alpha: 1) :
             active ? NSColor(srgbRed: 1, green: 0.53, blue: 0.23, alpha: 1) : .lightGray
         let title: String
         switch label {
-        case "Microfono spento": title = "In pausa"
+        case "Microfono spento": title = "Spenta"
         case let message where message.hasPrefix("Parakeet non caricato"): title = "Errore Parakeet"
         case "In attesa di Parakeet": title = "Parakeet…"
         case "In attesa di Claude Code": title = "Claude Code…"
         case "Caricamento di Voce…", "Avvio microfono…": title = "Microfono…"
         case "Avvio in Terminale": title = "Terminale…"
         case "Claude occupato": title = "Claude lavora"
+        case "In pausa: call in corso": title = "Pausa · in call"
         default: title = label.count > 17 ? "Controlla Voce" : label
         }
-        if text.stringValue != title { text.stringValue = title }
+        heading = title
+        layoutText()
         text.toolTip = label
-        if activity != "input" { meter.samples = [CGFloat](repeating: 0, count: 9) }
+        // The bars follow the real signal whenever the microphone is open, fainter until speech is detected:
+        // a dead input shows as a flat line instead of looking like patient listening.
+        if activity != "input" && !waiting { meter.samples = [CGFloat](repeating: 0, count: 9) }
         if speaking { meter.samples = [0.05,0.2,0.05,0.8,0.35,0.17,0.6,0.1,0.04] }
-        meter.update(activity == "input" ? level : 0, tint)
-        let hint = wantsMic ? (active ? "Disattiva microfono" : "Annulla avvio") : "Attiva microfono"
-        if mute.toolTip != hint {
-            mute.image = NSImage(systemSymbolName: active ? "mic.fill" : "mic.slash.fill", accessibilityDescription: hint)
-            mute.toolTip = hint
-            mute.setAccessibilityLabel(hint)
+        meter.update(activity == "input" || waiting ? level : 0, waiting ? tint.withAlphaComponent(0.55) : tint)
+        let hint = label == "In pausa: call in corso" ? "In pausa per la call. Dal menu: Ascolta comunque."
+            : wantsMic ? "Spegni Voce e Mani" : "Accendi Voce e Mani"
+        power.on = wantsMic
+        if power.toolTip != hint {
+            power.toolTip = hint
+            power.setAccessibilityLabel(hint)
         }
-        mute.contentTintColor = tint
     }
 }

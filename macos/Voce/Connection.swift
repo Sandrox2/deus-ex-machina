@@ -13,11 +13,25 @@ struct Connection {
     var earsReady = false
     var reachable = false
     private(set) var wantsMic = false
-    var canStart: Bool { reachable && pageReady && earsReady && wantsMic }
+    // Another app is capturing the microphone: treat it as a call and stay out of it.
+    private(set) var busy = false
+    private(set) var insisted = false
+    var blocked: Bool { busy && !insisted }
+    var canStart: Bool { reachable && pageReady && earsReady && wantsMic && !blocked }
+
+    mutating func microphone(inUse: Bool) -> Bool {
+        let changed = inUse != busy
+        busy = inUse
+        if !inUse { insisted = false }
+        return changed
+    }
+    // The user asked to listen during the call. It lasts until the call ends or the microphone is switched off.
+    mutating func insist() { insisted = busy }
 
     // Only an explicit start while offline can bind the mic to a new session.
     mutating func requestMic(_ on: Bool) {
         if on && !reachable { assistant = nil }
+        if !on { insisted = false }
         wantsMic = on
     }
 

@@ -65,7 +65,7 @@ The check requests MCP initialization and tool discovery. It never clicks, types
 2. In Voce.app, wait for the listening indicator. In Safari, click **Parla** and allow microphone access. If Parakeet is still loading, wait for the first download and try again.
 3. Say *“Apri Safari”*. The app should come forward without a spoken receipt.
 4. Ask *“Che cosa puoi fare?”*. During playback, say *“Aspetta”*. The audio should stop. A Mac action already in progress may still finish.
-5. Use the capsule microphone or press **Chiudi** on the microphone page to stop listening. Exit Claude Code when done. To stop the Mani daemon, run `src/hands/cua-mani off`.
+5. Use the capsule switch or press **Chiudi** on the microphone page to stop listening. The switch also blocks Mani. Exit Claude Code when done. To stop the Mani daemon itself, run `src/hands/cua-mani off`.
 
 ## Privacy and permissions
 
@@ -73,7 +73,7 @@ The check requests MCP initialization and tool discovery. It never clicks, types
 - A partial transcript can reach Jev before a final phrase matches a local rule. Jev also receives the frontmost app name and configured choices such as page titles and aliases. The optional Gemini router receives text if enabled. Claude handles requests forwarded to the session. ElevenLabs or Gemini TTS receives text to speak.
 - The example manifest includes sensitive apps such as Terminal, Messages and Spark. Review it before starting the driver and remove apps you do not need. Cua restrictions apply to Cua. Direct AppleScript and macOS commands use separate OS permissions. Skill instructions about confirmations and read-only access are behavioral rules.
 - The local log `data/voce_registro.jsonl` can contain transcripts and replies. The latency report prints aggregate timings. Keep raw logs private. Configuration and data files are ignored by Git.
-- The driver daemon has a 24-hour limit. If the driver expires, reconnect Mani. If the microphone is unavailable, inspect `data/voce_stt.log` and check for a competing voice session.
+- The driver daemon has a 24-hour limit. The Mani bridge (`src/hands/mani_mcp.py`) starts it again on the next request, so sessions stay connected. A session opened before 0.4.0 needs one `/mcp` reconnect to load the bridge. While the Voce switch is off the bridge refuses tool calls: the block is the file `~/.cua-driver/mani.off`, removed by switching on or by `cua-mani on`. If the microphone is unavailable, inspect `data/voce_stt.log` and check for a competing voice session.
 
 ## Updating
 

@@ -20,6 +20,10 @@ import AVFoundation
     var onLine: ((String,String) -> Void)?
     var onError: ((String) -> Void)?
     var onReady: (() -> Void)?
+    var onPartial: ((String) -> Void)?
+    private var lastSignal = Date()
+    // Buffers keep arriving but every sample is zero: the input is dead even though the engine runs.
+    private var deaf: Bool { Date().timeIntervalSince(lastSignal) > 6 }
 
     init() {
         let c = URLSessionConfiguration.ephemeral
@@ -36,6 +40,7 @@ import AVFoundation
         }
         audio.onFailure = { [weak self] in self?.onError?($0) }
         running = true
+        lastSignal = Date()
         try audio.start()
         poll = Task { [weak self] in await self?.responses() }
     }
@@ -48,7 +53,7 @@ import AVFoundation
         audio.stop()
     }
     private func report() {
-        onState?(audio.playing ? "output" : detector.speaking ? "input" : "ready", detector.level)
+        onState?(audio.playing ? "output" : detector.speaking ? "input" : deaf ? "deaf" : "ready", detector.level)
     }
     private func receive(_ samples: [Float]) {
         guard running else { return }
@@ -58,6 +63,7 @@ import AVFoundation
             let frame = Array(pending.prefix(320))
             pending.removeFirst(320)
             let events = detector.push(frame, output:audio.playing)
+            if detector.level > 0.000001 || audio.playing { lastSignal = Date() }
             for event in events {
                 switch event {
                 case .begin(let talking):
@@ -94,6 +100,7 @@ import AVFoundation
             defer { if id == turn { partial = nil } }
             guard let value = try? await post("live/\(id)/parziale",data:samples.withUnsafeBytes { Data($0) }),
                   id == turn, detector.speaking else { return }
+            if let text = value["testo"] as? String, !text.isEmpty { onPartial?(text) }
             if let text = value["testo"] as? String, text.lowercased().contains("apri note") { detector.dictating = true }
             if let warning = value["avviso"] as? String { onError?(warning) }
         }
@@ -114,8 +121,8 @@ import AVFoundation
                 var value = try await post(overlap ? "prova" : "live/\(id)/fine",
                                            data:samples.withUnsafeBytes { Data($0) })
                 if let warning = value["avviso"] as? String, !warning.isEmpty { onError?(warning) }
-                guard let text = value["testo"] as? String, !text.isEmpty else { return }
-                if overlap && Detector.echo(text, reply) { return }
+                guard let text = value["testo"] as? String, !text.isEmpty else { onPartial?(""); return }
+                if overlap && Detector.echo(text, reply) { onPartial?(""); return }
                 onLine?("Tu",text)
                 let packet = try JSONSerialization.data(withJSONObject:["testo":text])
                 if overlap {

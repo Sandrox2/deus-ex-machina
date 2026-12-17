@@ -24,7 +24,7 @@ Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (me
 ## Il giro
 
 1. Se hai un'altra modalità che legge le risposte ad alta voce, spegnila: sennò parlano in due.
-2. `voce_apri`: apre Voce.app se installata o la pagina in Safari. Voce.app avvia il microfono al lancio dopo il consenso. Il pulsante della capsula e Ctrl+Opzione+Spazio controllano la pausa. In Safari preme **Parla**. Rispetta sempre la pausa.
+2. `voce_apri`: apre Voce.app se installata o la pagina in Safari. Voce.app avvia il microfono al lancio dopo il consenso. L'interruttore della capsula e Ctrl+Opzione+Spazio accendono e spengono insieme Voce e Mani. Durante una call di un'altra app Voce va in pausa da sola e riprende alla fine. In Safari preme **Parla**. Rispetta sempre la pausa.
 3. `voce_ascolta`: aspetta la prima frase.
 4. Ogni frase ricevuta è un messaggio dell'utente in chat: stesse regole del tuo `CLAUDE.md`, stessi strumenti, stesse conferme.
 5. **Comando visibile sul Mac riuscito → `voce_ascolta()` in silenzio.** Quando serve parlare, `voce_rispondi(testo)` dice la risposta e aspetta già la frase dopo.

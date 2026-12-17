@@ -13,6 +13,17 @@ import AVFoundation
     var launchAttempt = 0
     var triedRecovery = false
     var healthySince: Date?
+    var caller = ""
+    // Mani obeys this file: while it exists the Mani bridge refuses every action (src/hands/mani_mcp.py).
+    let handsOff = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cua-driver/mani.off")
+    func hands(_ on: Bool) {
+        if on { try? FileManager.default.removeItem(at: handsOff) }
+        else {
+            try? FileManager.default.createDirectory(at: handsOff.deletingLastPathComponent(), withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: handsOff.path, contents: nil)
+        }
+        Trace.write(on ? "hands on" : "hands off")
+    }
     var stale = false
     var modelFailed = false
     var item: NSStatusItem!
@@ -26,7 +37,8 @@ import AVFoundation
     var applied = false
     var activity = "off"
     var notice: String?
-    let micItem = NSMenuItem(title: "Attiva microfono", action: #selector(toggleMic), keyEquivalent: "m")
+    let micItem = NSMenuItem(title: "Accendi Voce e Mani", action: #selector(toggleMic), keyEquivalent: "m")
+    let anywayItem = NSMenuItem(title: "Ascolta comunque", action: #selector(listenAnyway), keyEquivalent: "")
     let infoItem = NSMenuItem(title: "Connessione…", action: nil, keyEquivalent: "")
     let startup = NSMenuItem(title: "Avvia assistente (Claude Code)", action: #selector(startAssistant), keyEquivalent: "")
     let session: URLSession = {
@@ -39,6 +51,7 @@ import AVFoundation
 
     func applicationDidFinishLaunching(_ n: Notification) {
         state.requestMic(true)
+        hands(true)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 620),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
@@ -70,6 +83,9 @@ import AVFoundation
         menu.addItem(.separator())
         micItem.target = self
         menu.addItem(micItem)
+        anywayItem.target = self
+        anywayItem.isHidden = true
+        menu.addItem(anywayItem)
         let keys = NSMenuItem(title: shortcut?.registered == true ? "Scorciatoia    ⌃⌥Spazio" : "⌃⌥Spazio non disponibile", action: nil, keyEquivalent: "")
         keys.isEnabled = false
         menu.addItem(keys)
@@ -111,7 +127,19 @@ import AVFoundation
     }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func sleeping() { requestMic(false) }
-    @objc func toggleMic() { requestMic(!state.wantsMic) }
+    // The switch: capsule, menu, window and Control-Option-Space. Voice and hands go on and off together.
+    @objc func toggleMic() {
+        let on = !state.wantsMic
+        hands(on)
+        requestMic(on)
+    }
+    @objc func listenAnyway() {
+        guard state.wantsMic && state.blocked else { return }
+        Trace.write("listening during a call on request")
+        state.insist()
+        syncMic()
+        render()
+    }
     func requestMic(_ on: Bool) {
         notice = nil
         triedRecovery = false
@@ -147,14 +175,23 @@ import AVFoundation
             c.onState = { [weak self] name, level in
                 guard let self, self.activation == ticket else { return }
                 self.amplitude = level
-                if name != self.activity { self.activity = name; self.render() }
-                else if name == "input" { self.capsule.update(self.label,activity:name,wantsMic:true,level:level) }
+                if name != self.activity {
+                    if name == "deaf" { Trace.write("no signal: every sample is zero") }
+                    self.activity = name
+                    self.render()
+                } else if name == "input" || name == "ready" {
+                    self.capsule.update(self.label,activity:name,wantsMic:true,level:level)
+                }
             }
             c.onReady = { [weak self] in
                 self?.notice = nil
                 self?.render()
             }
-            c.onLine = { [weak self] in self?.history.line($0,$1) }
+            c.onLine = { [weak self] who, text in
+                self?.history.line(who,text)
+                if who == "Tu" { self?.capsule.caption(text, final: true) }
+            }
+            c.onPartial = { [weak self] in self?.capsule.caption($0, final: false) }
             c.onError = { [weak self] message in
                 Trace.write("notice: " + message)
                 self?.history.line("Voce",message)
@@ -212,6 +249,12 @@ import AVFoundation
             async let stt = probe(URL(string: "http://127.0.0.1:8771/stato")!)
             let (q, s) = await (queue, stt)
             checking = false
+            let others = MicrophoneUse.others()
+            if state.microphone(inUse: !others.isEmpty) {
+                caller = others.first.map { NSRunningApplication(processIdentifier: $0.pid)?.localizedName ?? $0.bundle } ?? ""
+                Trace.write(others.isEmpty ? "microphone free again"
+                            : "microphone in use by " + others.map { $0.bundle.isEmpty ? "pid \($0.pid)" : $0.bundle }.joined(separator: ", "))
+            }
             let online = q?["in_attesa"] is Int && q?["attiva"] is Bool
             modelFailed = s?["errore"] as? Bool == true
             failures = online ? 0 : failures + 1
@@ -295,18 +338,20 @@ import AVFoundation
         if !state.earsReady { return "In attesa di Parakeet" }
         if !state.pageReady { return "Caricamento di Voce…" }
         if !state.wantsMic { return "Microfono spento" }
+        if state.blocked { return "In pausa: call in corso" }
         if stale { return "Claude occupato" }
         switch activity {
         case "input": return "Ti ascolto"
         case "output": return "Claude parla"
         case "ready": return "In ascolto"
+        case "deaf": return "Non ti sento"
         default: return "Avvio microfono…"
         }
     }
     private var previousStatus = ""
     func render() {
         // Only state transitions, no transcripts, identifiers, audio or credentials.
-        let status = "server=\(state.reachable) stt=\(state.earsReady) audio=\(activity) queue=\(stale) launch=\(waitingForLaunch) error=\(modelFailed || (notice != nil && !waitingForLaunch))"
+        let status = "server=\(state.reachable) stt=\(state.earsReady) audio=\(activity) queue=\(stale) launch=\(waitingForLaunch) error=\(modelFailed || (notice != nil && !waitingForLaunch)) call=\(state.blocked)"
         if status != previousStatus {
             previousStatus = status
             let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/com.lemons.voce")
@@ -318,7 +363,10 @@ import AVFoundation
         item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         item.button?.toolTip = label
         infoItem.title = label
-        micItem.title = state.wantsMic ? (activity == "off" ? "Annulla avvio" : "Disattiva microfono") : "Attiva microfono"
+        micItem.title = state.wantsMic ? "Spegni Voce e Mani" : "Accendi Voce e Mani"
+        micItem.state = state.wantsMic ? .on : .off
+        anywayItem.isHidden = !(state.wantsMic && state.blocked)
+        anywayItem.title = caller.isEmpty ? "Ascolta comunque" : "Ascolta comunque (microfono usato da \(caller))"
         startup.title = state.reachable ? "Mostra Voce" : "Avvia assistente (Claude Code)"
         startup.isEnabled = state.reachable || Date() >= launchAfter
         history.detail.stringValue = label
@@ -331,7 +379,7 @@ import AVFoundation
         return true
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); requestMic(false) }
+    func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); requestMic(false) }  // hands stay as the switch left them
 }
 
 let app = NSApplication.shared

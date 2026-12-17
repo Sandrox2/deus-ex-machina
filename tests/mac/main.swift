@@ -33,7 +33,25 @@ c.requestMic(false)
 _ = c.update(server: true, ears: true, pid: 15)
 c.pageReady = true
 precondition(!c.canStart)
-print("OK: trusted navigation, explicit restart, different session, pause during startup")
+precondition(!c.microphone(inUse: false))
+_ = c.update(server: false, ears: true, pid: nil)
+c.requestMic(true)
+_ = c.update(server: true, ears: true, pid: 16)
+c.pageReady = true
+precondition(c.canStart)
+precondition(c.microphone(inUse: true) && c.blocked && !c.canStart && c.wantsMic) // a call pauses, it does not switch off
+c.insist()
+precondition(c.canStart)                                   // "listen anyway"
+precondition(c.microphone(inUse: false) && c.canStart)     // call over: back to normal
+precondition(c.microphone(inUse: true) && !c.canStart)     // the next call pauses again
+c.insist()
+c.requestMic(false)
+c.requestMic(true)
+precondition(!c.canStart)                                  // switching off forgets the exception
+c.insist()
+precondition(!c.insisted || c.busy)
+_ = MicrophoneUse.others()                                 // must not crash without a call
+print("OK: trusted navigation, explicit restart, different session, pause during startup, pause during a call")
 import AVFoundation
 var detector = Detector()
 var starts = 0, ends = 0, partials = 0

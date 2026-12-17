@@ -1,30 +1,40 @@
+// Renders every capsule state to build/capsule.png without opening the microphone.
+// swiftc macos/Voce/Capsule.swift tests/mac/preview/main.swift -o build/preview && build/preview
 import Cocoa
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let capsule = Capsule()
 let surface = capsule.contentView!
-let view = NSView(frame: NSRect(x:0,y:0,width:306,height:218))
-let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 612, pixelsHigh: 436, bitsPerSample: 8,
-    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-rep.size = view.frame.size
-let context = NSGraphicsContext(bitmapImageRep: rep)!
-NSGraphicsContext.current = context
-for (i, pair) in [("Ti ascolto","input"),("Claude parla","output"),("Microfono spento","off")].enumerated() {
-    for v in [0.2,0.07,0.65,0.15,0.93,0.55,0.35,0.05,0.12] {
-        capsule.update(pair.0, activity:pair.1,wantsMic:pair.1 != "off",level:v)
-    }
+// label, activity, switch on, caption shown after the label is set
+let states: [(String, String, Bool, String?)] = [
+    ("In ascolto", "ready", true, nil),
+    ("Ti ascolto", "input", true, nil),
+    ("Ti ascolto", "input", true, "Apri la pipeline commerciale e dimmi chi devo richiamare"),
+    ("Claude occupato", "ready", true, nil),
+    ("Claude parla", "output", true, nil),
+    ("In pausa: call in corso", "off", true, nil),
+    ("Non ti sento", "deaf", true, nil),
+    ("Microfono spento", "off", false, nil),
+]
+let row: CGFloat = 62
+let canvas = NSSize(width: 600, height: row * CGFloat(states.count) + 16)
+let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(canvas.width * 2), pixelsHigh: Int(canvas.height * 2),
+    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+    bytesPerRow: 0, bitsPerPixel: 0)!
+image.size = canvas
+for (i, state) in states.enumerated() {
+    capsule.caption("", final: true)
+    let levels: [Double] = state.1 == "ready" ? [0.01,0.02,0.01,0.03,0.015,0.02,0.01,0.025,0.015] :
+        state.1 == "deaf" ? [Double](repeating: 0, count: 9) : [0.2,0.07,0.65,0.15,0.93,0.55,0.35,0.05,0.12]
+    for level in levels { capsule.update(state.0, activity: state.1, wantsMic: state.2, level: level) }
+    if let heard = state.3 { capsule.caption(heard, final: false) }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.3))   // let the width animation finish
     surface.layoutSubtreeIfNeeded()
-    let ctx = context.cgContext
-    ctx.saveGState()
-    ctx.translateBy(x:20,y:CGFloat(152-i*66))
-    NSColor(srgbRed: 0.075, green: 0.075, blue: 0.085, alpha: 0.97).setFill()
-    NSBezierPath(roundedRect:surface.bounds, xRadius:23,yRadius:23).fill()
-    for sub in surface.subviews {
-        ctx.saveGState()
-        ctx.translateBy(x:sub.frame.minX,y:sub.frame.minY)
-        sub.displayIgnoringOpacity(sub.bounds, in:context)
-        ctx.restoreGState()
-    }
-    ctx.restoreGState()
+    let shot = surface.bitmapImageRepForCachingDisplay(in: surface.bounds)!
+    surface.cacheDisplay(in: surface.bounds, to: shot)
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: image)
+    shot.draw(in: NSRect(x: 20, y: canvas.height - 8 - row * CGFloat(i + 1) + 8, width: surface.bounds.width, height: surface.bounds.height))
+    NSGraphicsContext.current = nil
 }
-try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath:"build/capsule.png"))
+try image.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "build/capsule.png"))
+print("build/capsule.png")
