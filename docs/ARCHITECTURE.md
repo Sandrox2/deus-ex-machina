@@ -1,6 +1,6 @@
 # Architecture
 
-Four parts, each tunable on its own: `ears/`, `voice/`, `router/`, `hands/`. `src/config.py` is shared. Modules import each other by name: every entry file adds the four folders to `sys.path`, so each also runs as a standalone `uv run --script`.
+Five parts, each tunable on its own: `ears/`, `voice/`, `router/`, `hands/`, `eyes/`. `src/config.py` is shared. Modules import each other by name: every entry file adds the four folders to `sys.path`, so each also runs as a standalone `uv run --script`.
 
 ## Life of a phrase
 
@@ -26,6 +26,12 @@ Claude answers with voce_rispondi -> /risposta -> /tts_flusso
    v
 speaker (if the user talks over it, playback stops: barge-in)
 ```
+
+## Eyes: the scene travels with the phrase
+
+`eyes/occhi.py` reads what is on screen when a phrase arrives: frontmost app, window title, Safari tab (host and path only), focused element, selected text (300 characters at most) and the apps with a visible window. One AppleScript through System Events and one `list_windows` call to the Mani daemon, in parallel, about 0.15 s. The voice server starts the capture when the phrase enters the queue and appends one `[Scena …]` line when Claude reads it, waiting 0.6 s at most. Claude starts from that line instead of spending a tool round to find out where the user is.
+
+`voce_guarda` returns the current scene on demand, for checking an action before reporting it, and can add a JPEG of the front window. The scene goes to the user's own Claude session only. It is not written to `data/voce_registro.jsonl`, which records the capture time alone. The router still sends Jev only the frontmost app name.
 
 ## Processes and ports
 

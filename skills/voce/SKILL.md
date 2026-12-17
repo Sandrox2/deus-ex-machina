@@ -32,6 +32,16 @@ Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (me
 7. «Ciao», «pronto», «mi senti?» e i saluti ripetuti sono prove audio. Rispondi ogni volta con `voce_rispondi("Sì, ti sento.")` e resta in ascolto. Termina il giro solo se richiesto esplicitamente, per esempio «chiudi la voce» o «basta, abbiamo finito».
 8. **Mai chiudere il turno con una risposta in chat mentre la voce è accesa**: dopo ogni lavoro, anche una modifica al codice della voce, si torna ad ascoltare. Se serve un comando che solo l'utente può dare (`/mcp`, `/fast`) lo si dice a voce e si continua ad ascoltare. Una modifica solo alla pagina vale ricaricandola (Cmd+R), senza riavviare l'MCP. Se la pagina non suona, avviso con `say -v Alice` sul Mac, non in chat.
 
+## Occhi: la scena arriva con la frase
+
+Ogni frase arriva con una riga `[Scena mentre parlava: …]`: app davanti, finestra, scheda di Safari, elemento a fuoco, testo selezionato, altre finestre visibili. È raccolta nel momento in cui l'utente parla.
+
+1. **Parti dalla scena.** Non spendere un giro di strumenti per scoprire dove si trova l'utente: lo sai già. «Questo», «qui», «questa pagina», «chiudila» si riferiscono a ciò che la scena descrive.
+2. **Mai riferire un esito che non hai visto.** Dopo un'azione sul Mac, se devi dire com'è andata o se un passo dipende dal precedente, chiama `voce_guarda()` (due decimi di secondo) e confronta. Se la scena non corrisponde alla richiesta, l'azione non è riuscita: correggi o dillo.
+3. **Tutta la richiesta, non metà.** Una frase con due comandi è fatta quando la scena finale li mostra tutti e due.
+4. `voce_guarda(immagine=True)` aggiunge l'immagine della finestra davanti: solo per leggere o riconoscere qualcosa che l'elenco non dice. Per agire dentro una finestra restano gli strumenti di `mani`.
+5. Se la scena è «di N secondi fa», l'utente ha parlato mentre lavoravi: prima di agire su «questo» o «qui» guarda di nuovo.
+
 ## Quando parlare
 
 **Comandi sul Mac** (anche tramite uno strumento diretto o una scorciatoia): esegui in primo piano e verifica in silenzio. Poi torna direttamente a `voce_ascolta()`. Vale per un singolo clic, per la dettatura e per una sequenza. Non annunciare l'inizio, i passi o il successo. Parla solo per una domanda dell'utente, un risultato che ti ha chiesto di riferire, un'ambiguità, una conferma necessaria o un problema. Questa regola ha precedenza sulle indicazioni per gli altri lavori.

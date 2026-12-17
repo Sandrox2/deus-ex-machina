@@ -2,6 +2,7 @@
 
 ## 0.4.1 · 17 December 2026
 
+- Give Claude eyes. Every phrase now arrives with the scene on screen at that moment: frontmost app, window, Safari tab, focused element, selected text and visible windows, captured in about 0.15 seconds. Claude starts from it instead of looking first, and understands “this” and “here”. The new `voce_guarda` tool checks the screen before an outcome is reported, optionally with an image of the front window. Restart the voice session to load it.
 - Run short compound commands on the fast path. *“Porta Safari in primo piano e apri YouTube”* used to go to Claude and took about twenty seconds. The router now splits two or three short commands, decides them in parallel in about 0.4 seconds and runs them in order. If one part is uncertain nothing runs and Claude gets the whole phrase.
 
 ## 0.4.0 · 17 December 2026
