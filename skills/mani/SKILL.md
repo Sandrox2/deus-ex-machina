@@ -44,6 +44,19 @@ Per salvare in TextEdit italiano usa `invoke_menu` con `path=["File","Salva"]` e
 
 In modalità voce segui «Se l'utente chiede di usare il Mac» nella skill `voce`. Controlla le correzioni in coda prima delle modifiche dopo un'attesa. Tieni brevi le sequenze di azioni per poterti fermare.
 
+## Siti web in Safari (provato su un portale con login)
+
+Il browser con i login veri dell'utente è Safari: lì i portali si guardano con le mani, senza passare da Chrome. Provato su un portale con login e tabelle caricate dopo la ricerca.
+
+1. **Aprire la pagina**: `open -a Safari "<url>"` dal terminale apre una scheda nuova nella finestra principale, senza cercare la barra degli indirizzi. Poi `list_windows` con `app:"Safari"` e `on_screen_only:true` per `pid` e `window_id`. Le finestre di Safari con titolo vuoto non si leggono (`ax_unresolved`): non cercare lì dentro.
+2. **Il login lo fa l'utente**: portare la pagina al pulsante di accesso, cliccarlo, fermarsi e dire quale metodo è aperto. Mai SPID, CIE, password o PIN al posto suo. Quando dice «fatto» rileggere la finestra: nome e organizzazione in testata dicono con quale profilo si sta operando.
+3. **Leggere stretto, non tutto**: `get_window_state` con `query` (`Accedi|Esci`) per sapere dove si è; `tree_format:"elements"` con `query:"AXStaticText"` e `max_elements` alto per leggere una tabella, cella per cella: in una tabella di 8 righe sono circa 100 elementi, perciò prima uno screenshot a 900 px per orientarsi e la lettura piena solo quando serve il dato. Per sapere cosa c'è nelle altre schede: `query:"AXRadioButton"` sulla finestra.
+4. **Agire per nome, senza lettura prima**: `run_steps` con `app:"Safari"`, `window:"<titolo>"` e passi `{role, name}` (`{"click":{"role":"textfield","name":"Nome"}}`, poi `type_text` con `literal:true`, poi `{"click":{"role":"button","name":"Cerca"}}`). I token `s…:N` valgono solo per la lettura che li ha prodotti e si perdono a ogni cambio di pagina.
+5. **Attendere il risultato**: `wait_for` con `text` (e `gone:true` per «Nessun risultato»), mai pause fisse. Un `observe` con `include_screenshot:true` e `include_accessibility_tree:false` a 900 px mostra l'esito nello stesso giro. Dopo un clic che carica una pagina il titolo della finestra passa da «Caricamento in corso» al titolo vero: aspettare quello.
+6. **Insidie viste**: il banner dei cookie (`CHIUDI`) copre i pulsanti in basso, chiuderlo per primo. Una lista che mostra «Nessun risultato» può essere vuota solo perché la ricerca è obbligatoria: l'avviso («Campo di ricerca obbligatorio») compare dopo il clic, non prima. Il cursore non si sposta: si lavora in foreground solo per i clic, il resto resta in background.
+7. **Sola lettura di default**: su un portale reale si guardano elenchi e stati; salvare, inviare, pubblicare, firmare, cancellare solo con l'ok dell'utente, passo per passo.
+8. **Cosa non va qui**: le mappe dei siti (percorsi del menu, nomi dei campi di un portale preciso) stanno nelle note dell'utente, non in questa skill.
+
 ## Notion (app sul Mac, `notion.id`)
 
 Se abilitata nel manifest, usa l'app in **sola lettura** (scrivere su Notion resta con l'ok dell'utente). È Electron: l'albero si legge bene (barra laterale, risultati, pagine), ma **il clic AX sui risultati della ricerca e sui link non apre niente**. Strada veloce, provata:
