@@ -1,8 +1,8 @@
-# voce-mac
+# Deus ex Machina
 
 **Talk to Claude Code. Your Mac listens, answers, and does it.**
 
-voce-mac turns Claude Code into a voice-first agent for macOS. You speak; speech is transcribed on-device in ~0.1 s; simple commands ("open Notes", "go to YouTube", "scroll down", "pause the music") run instantly without waiting for an LLM; everything else goes to Claude Code, which answers out loud and drives your apps.
+Deus ex Machina turns Claude Code into a voice-first agent for macOS. You speak; speech is transcribed on-device in ~0.1 s; simple commands ("open Notes", "go to YouTube", "scroll down", "pause the music") run instantly without waiting for an LLM; everything else goes to Claude Code, which answers out loud and drives your apps.
 
 Built and used daily by one founder to run a company from his voice. Italian-first today; the pieces are language-agnostic.
 
@@ -10,7 +10,7 @@ Built and used daily by one founder to run a company from his voice. Italian-fir
 
 Voice assistants are either fast and dumb (fixed commands) or smart and slow (every word round-trips through a large model). Using a coding agent as a computer agent makes the second problem worse: a click that should take 100 ms takes 5 seconds.
 
-voce-mac splits the work by how hard it is:
+It splits the work by how hard it is:
 
 | Layer | Handles | Latency |
 |---|---|---|
@@ -36,14 +36,14 @@ Full flow, ports and measured latencies: [docs/ARCHITECTURE.md](docs/ARCHITECTUR
 Requirements: macOS on Apple Silicon, [Claude Code](https://claude.com/claude-code), [uv](https://docs.astral.sh/uv/), [Cua Driver](https://github.com/trycua) in `/Applications/CuaDriver.app`, API keys for ElevenLabs, TypeSafe (Jev) and, optionally, Gemini.
 
 ```bash
-git clone https://github.com/Sandrox2/voce-mac ~/voce-mac
-mkdir -p ~/.config/voce-mac && cp ~/voce-mac/config/env.example ~/.config/voce-mac/.env   # fill in the keys
-cp ~/voce-mac/config/config.example.json ~/voce-mac/config/config.json                   # your sites, Notion pages, voice
-cp ~/voce-mac/config/manifest-mani.example.yaml ~/.cua-driver/manifest-mani.yaml         # apps Claude may touch
+git clone https://github.com/Sandrox2/deus-ex-machina ~/deus-ex-machina
+mkdir -p ~/.config/deus-ex-machina && cp ~/deus-ex-machina/config/env.example ~/.config/deus-ex-machina/.env   # fill in the keys
+cp ~/deus-ex-machina/config/config.example.json ~/deus-ex-machina/config/config.json                   # your sites, Notion pages, voice
+cp ~/deus-ex-machina/config/manifest-mani.example.yaml ~/.cua-driver/manifest-mani.yaml         # apps Claude may touch
 
-claude mcp add voce -s user -- uv run --script ~/voce-mac/src/voice/voce_mcp.py
-claude mcp add mani -s user -- ~/voce-mac/src/hands/cua-mani mcp
-cp -r ~/voce-mac/skills/voce ~/voce-mac/skills/mani ~/.claude/skills/
+claude mcp add voce -s user -- uv run --script ~/deus-ex-machina/src/voice/voce_mcp.py
+claude mcp add mani -s user -- ~/deus-ex-machina/src/hands/cua-mani mcp
+cp -r ~/deus-ex-machina/skills/voce ~/deus-ex-machina/skills/mani ~/.claude/skills/
 ```
 
 Grant macOS permissions (microphone for Safari; Accessibility and Screen Recording for Cua Driver), open Claude Code and say "voce" or "parliamo a voce". Safari opens the mic page; press **Parla**.
