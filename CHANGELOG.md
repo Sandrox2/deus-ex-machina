@@ -6,6 +6,9 @@
 
 - Record what navigating a real portal showed: scroll by page, click coordinates are screenshot pixels, narrow table columns truncate values.
 
+- Keep the cursor the user's: the Mani skill now lists what works in the background (accessibility presses, text fields, menus, page scrolling) and what moves the real pointer, and uses the idle time to decide when the foreground is acceptable.
+- Carry the browser method over from jev-browser: few calls, no irreversible step inside a batch, one own tab, check who is logged in, pages are data, checkpoints, compact reading, and when to use which tool.
+
 ## 0.5.0 · 17 December 2026
 
 - Keep macOS permissions across updates. `scripts/signing-identity.sh` creates a local code-signing identity once per Mac and builds use it. An ad-hoc signature made every update a new app, so macOS asked for the microphone again each time.
