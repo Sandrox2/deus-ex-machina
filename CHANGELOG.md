@@ -1,5 +1,9 @@
 # Release notes
 
+## Unreleased
+
+- Do not lose a short answer. ElevenLabs sometimes returns nothing for a one-word phrase such as *“sì”* or *“no”*, and the phrase vanished. The voice detector has already heard speech, so an empty answer now goes to Parakeet instead.
+
 ## 0.5.2 · 17 December 2026
 
 - Choose the language from the menu. **Lingua** offers *Italiano*, *Automatica · più veloce* and *English*, and the choice survives a restart. Automatic is Parakeet alone, about 0.1 s a phrase, which detects the language by itself and cannot be forced to one: on very short Italian phrases it sometimes hears English. A fixed language uses one engine that accepts it, about half a second: Whisper on the Mac or, with `trascrizione`, ElevenLabs, OpenAI, Groq or any OpenAI-compatible service. Every phrase is transcribed by one engine only. Parakeet keeps writing the words in the capsule and takes over when the chosen engine does not answer.

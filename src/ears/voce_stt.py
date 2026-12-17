@@ -192,8 +192,11 @@ def trascrivi_frase(audio, fine: bool) -> str:
     fissa = None if lingua == "auto" else lingua
     if m == "cloud":
         testo = dal_cloud(audio, fissa)
-        if testo is not None:
+        # Vuoto non vuol dire silenzio: il rilevatore ha già sentito voce, e ElevenLabs perde a volte «sì» e «no».
+        if testo or (testo is not None and modello is None):
             return testo
+        if testo == "":
+            registra("stt_cloud_vuota")
     elif m == "whisper":
         t = time.time()
         testo = whisper_servizio(audio, fissa)
