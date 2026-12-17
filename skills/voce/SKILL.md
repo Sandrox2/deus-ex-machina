@@ -6,13 +6,13 @@ hooks:
     - matcher: "^(Bash|mcp__mani__(bring_to_front|launch_app|click|double_click|right_click|scroll|drag|move_cursor|type_text|set_value|press_key|hotkey|invoke_menu|run_steps))$"
       hooks:
         - type: command
-          command: 'python3 "$HOME/voce-mac/src/hands/voce_focus.py"'
+          command: 'python3 "$HOME/deus-ex-machina/src/hands/voce_focus.py"'
           timeout: 5
   PostToolUse:
     - matcher: "^mcp__mani__launch_app$"
       hooks:
         - type: command
-          command: 'python3 "$HOME/voce-mac/src/hands/voce_focus.py"'
+          command: 'python3 "$HOME/deus-ex-machina/src/hands/voce_focus.py"'
           timeout: 5
 description: Conversazione a voce con l'utente attraverso l'MCP «voce» (Parakeet trascrive in locale sul Mac, la voce che l'utente sente dice parola per parola le risposte di Claude, il cervello è questa sessione di Claude Code). Regole del giro, dei tempi e di come si parla. Usare SEMPRE quando l'utente dice "parliamo a voce", "modalità voce", "voce", "apri la voce", "parliamoci", "conversazione a voce", o quando una frase arriva da voce_ascolta / voce_rispondi. NON per la sola lettura ad alta voce delle risposte in chat.
 ---

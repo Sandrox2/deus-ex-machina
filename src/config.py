@@ -1,7 +1,7 @@
-"""Configurazione e chiavi di voce-mac, solo libreria standard.
+"""Configurazione e chiavi di Deus ex Machina, solo libreria standard.
 
 Chiavi API: prima dall'ambiente (os.environ), poi dal file indicato da VOCE_ENV_FILE
-(default ~/.config/voce-mac/.env, righe NOME=valore, «export» facoltativo).
+(default ~/.config/deus-ex-machina/.env, righe NOME=valore, «export» facoltativo).
 Impostazioni personali: config/config.json (ignorato da git; modello in config/config.example.json),
 oppure il file indicato da VOCE_CONFIG. Mancando il file valgono i valori di default qui sotto.
 """
@@ -11,7 +11,7 @@ from pathlib import Path
 
 RADICE = Path(__file__).resolve().parent.parent
 DATI = Path(os.environ.get("VOCE_DATA") or RADICE / "data")  # registro e log: cartella ignorata da git
-FILE_ENV = Path(os.environ.get("VOCE_ENV_FILE") or Path.home() / ".config/voce-mac/.env").expanduser()
+FILE_ENV = Path(os.environ.get("VOCE_ENV_FILE") or Path.home() / ".config/deus-ex-machina/.env").expanduser()
 FILE_CONFIG = Path(os.environ.get("VOCE_CONFIG") or RADICE / "config/config.json").expanduser()
 
 DEFAULT = {
