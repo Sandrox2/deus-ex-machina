@@ -24,6 +24,8 @@ from revision import revision
 SOURCE_REVISION = revision("voice")
 VOICE_ID = config.CONFIG["elevenlabs_voice_id"]  # voce ElevenLabs, configurabile in config/config.json
 MODEL_ID = config.CONFIG["elevenlabs_model_id"]
+# Velocità della voce ElevenLabs: l'API accetta da 0.7 a 1.2. Si cambia con "elevenlabs_speed" in config/config.json.
+VELOCITA = min(1.2, max(0.7, float(config.CONFIG.get("elevenlabs_speed", 1.2))))
 import urllib.error, urllib.request
 
 
@@ -81,7 +83,7 @@ def apri_flusso(testo: str):
     """Risposta ElevenLabs in streaming, PCM 16 bit 24 kHz: i primi pezzi arrivano in qualche decimo di secondo."""
     corpo = json.dumps({"text": testo, "model_id": MODEL_ID,
                         "voice_settings": {"stability": 0.5, "similarity_boost": 0.9, "style": 0.2,
-                                           "use_speaker_boost": True, "speed": 1.15}}).encode()
+                                           "use_speaker_boost": True, "speed": VELOCITA}}).encode()
     req = urllib.request.Request(
         f"https://api.elevenlabs.io/v1/text-to-speech/{VOICE_ID}/stream?output_format=pcm_24000&optimize_streaming_latency=4",
         data=corpo, headers={"xi-api-key": chiave_elevenlabs(), "Content-Type": "application/json"})
@@ -92,7 +94,7 @@ def sintesi(testo: str) -> bytes:
     """MP3 della frase di Claude, parola per parola (ElevenLabs)."""
     corpo = json.dumps({"text": testo, "model_id": MODEL_ID, "optimize_streaming_latency": 4,
                         "voice_settings": {"stability": 0.5, "similarity_boost": 0.9, "style": 0.2,
-                                           "use_speaker_boost": True, "speed": 1.15}}).encode()
+                                           "use_speaker_boost": True, "speed": VELOCITA}}).encode()
     req = urllib.request.Request(f"https://api.elevenlabs.io/v1/text-to-speech/{VOICE_ID}",
                                  data=corpo, headers={"xi-api-key": chiave_elevenlabs(),
                                                       "Content-Type": "application/json", "Accept": "audio/mpeg"})
