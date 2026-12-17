@@ -165,6 +165,15 @@ class Ears(unittest.TestCase):
             self.assertEqual(ns["trascrivi_frase"]([0.0], True), "")
             self.assertEqual(ns["trascrivi_frase"]([0.0], False), "")
 
+    def test_empty_cloud_answer_falls_back(self):
+        ns, log = ears(ELEVEN, object(), "it")
+        with patch.object(cloud, "trascrivi", return_value=""):
+            self.assertEqual(ns["trascrivi_frase"]([0.0], True), "parakeet")
+        self.assertIn("stt_cloud_vuota", [c.args[0] for c in log.call_args_list])
+        ns, _ = ears(ELEVEN, None, "it", locale=False)
+        with patch.object(cloud, "trascrivi", return_value=""):
+            self.assertEqual(ns["trascrivi_frase"]([0.0], True), "")
+
     def test_auto_without_parakeet_lets_the_cloud_detect(self):
         ns, _ = ears(ELEVEN, None, "auto", locale=False)
         self.assertEqual(ns["motore"](), "cloud")
