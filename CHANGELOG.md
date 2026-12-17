@@ -1,10 +1,10 @@
 # Release notes
 
-## Unreleased
+## 0.5.2 · 17 December 2026
 
-- Choose speed over a second opinion. `"seconda_lettura": false` in `config/config.json` leaves transcription to Parakeet alone, about 0.1 s a phrase, without waiting half a second for Whisper on short phrases.
-- Transcribe in the cloud if you prefer. `trascrizione` in `config/config.json` chooses Parakeet on the Mac (the default, unchanged), ElevenLabs Scribe, OpenAI or Groq, or any OpenAI-compatible service. With a cloud service neither MLX nor the Parakeet model is downloaded, and the `parole` list reaches the service as vocabulary. On short Italian phrases ElevenLabs made fewer mistakes than local transcription at about the same speed. Finished phrases go to the service, partial ones never. If the service does not answer, Parakeet takes over when `parakeet_di_riserva` keeps it loaded.
-- With cloud transcription and `parakeet_di_riserva`, keep Mac commands as fast as before. Parakeet's words drive the fast path, the same words the router started deciding on while you spoke, so its prepared choice is used; only a phrase that goes to Claude waits for the cloud. If the cloud heard a different phrase, the router looks at it once more.
+- Choose the language from the menu. **Lingua** offers *Italiano*, *Automatica · più veloce* and *English*, and the choice survives a restart. Automatic is Parakeet alone, about 0.1 s a phrase, which detects the language by itself and cannot be forced to one: on very short Italian phrases it sometimes hears English. A fixed language uses one engine that accepts it, about half a second: Whisper on the Mac or, with `trascrizione`, ElevenLabs, OpenAI, Groq or any OpenAI-compatible service. Every phrase is transcribed by one engine only. Parakeet keeps writing the words in the capsule and takes over when the chosen engine does not answer.
+- Measured on 54 short synthetic Italian phrases: ElevenLabs with Italian fixed and the `parole` vocabulary 40 right, Parakeet 26, Whisper on the Mac 24. Pushing Parakeet towards Italian with a word boost did not help and, stronger, made it invent sentences.
+- `"seconda_lettura": false` turns off the Whisper second reading of short phrases in Automatic. `"parakeet": false` skips Parakeet and MLX, for example on an Intel Mac.
 - Stop the second reading from spoiling a phrase Parakeet had right: a single letter or an English word from Whisper no longer replaces it (*“No”* had become “e”, *“Vai”* “Bye”).
 
 ## 0.5.1 · 17 December 2026

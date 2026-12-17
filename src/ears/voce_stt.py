@@ -16,7 +16,7 @@ _SRC = _P(__file__).resolve().parent.parent
 for _d in (_SRC, *(_SRC / _c for _c in ("ears", "voice", "router", "hands"))):
     if str(_d) not in _sys.path:
         _sys.path.insert(0, str(_d))
-import atexit, io, json, uuid, queue, re, shutil, signal, subprocess, tempfile, threading, time, urllib.request, wave
+import atexit, io, json, platform, uuid, queue, re, shutil, signal, subprocess, tempfile, threading, time, urllib.request, wave
 import config
 import cloud
 import lettura
@@ -46,16 +46,33 @@ PORTA_WHISPER = 8772
 # A Whisper solo le prime quattro: misurato il 17/12/2026, un suggerimento più lungo fa scrivere «Ciao» per «No».
 PAROLE = [str(p) for p in config.CONFIG.get("parole") or []]
 PROMPT_WHISPER = ", ".join(PAROLE[:4])
-# Trascrizione nel cloud (config «trascrizione»): None = Parakeet. Parakeet resta acceso accanto al cloud solo con
-# «parakeet_di_riserva»: scrive le parole in diretta nella capsula e trascrive se il servizio non risponde.
+# Un solo motore per frase, scelto dalla lingua (menu di Voce, POST /lingua; all'avvio config «lingua»):
+# «auto»: Parakeet, 0,1 s, riconosce la lingua da solo e sulle frasi corte a volte sbaglia (non si lascia fissare:
+#         provato il 17/12/2026, spingerlo verso l'italiano non migliora e a peso alto inventa frasi);
+# «it», «en»: lingua fissata, circa 0,5 s: il servizio cloud di «trascrizione», o Whisper in locale se è «locale».
+# Parakeet scrive comunque le parole in diretta nella capsula e trascrive se il motore scelto non risponde.
 try:
     SERVIZIO = cloud.servizio()
     ERRORE_CONFIG = ""
 except ValueError as _ex:
     SERVIZIO, ERRORE_CONFIG = None, str(_ex)
-LOCALE = SERVIZIO is None or bool(config.CONFIG.get("parakeet_di_riserva"))
-# Rilettura di Whisper sulle frasi corte: meno errori di lingua, mezzo secondo in più a frase. Spenta = solo Parakeet.
-SECONDA_LETTURA = SERVIZIO is None and config.CONFIG.get("seconda_lettura", True) is not False
+LOCALE = platform.machine() == "arm64" and config.CONFIG.get("parakeet", True) is not False
+# Rilettura di Whisper sulle frasi corte, solo con «auto»: meno errori di lingua, mezzo secondo in più a frase.
+SECONDA_LETTURA = config.CONFIG.get("seconda_lettura", True) is not False
+LINGUE = ("auto", "it", "en")
+FILE_LINGUA = config.DATI / "lingua.json"   # la scelta fatta dal menu, che sopravvive a un riavvio
+
+
+def lingua_iniziale() -> str:
+    try:
+        scelta = json.loads(FILE_LINGUA.read_text()).get("lingua")
+    except (OSError, ValueError, AttributeError):
+        scelta = None
+    scelta = scelta or config.CONFIG.get("lingua") or "auto"
+    return scelta if scelta in LINGUE else "auto"
+
+
+lingua = lingua_iniziale()
 
 
 def _wav(audio) -> bytes:
@@ -85,11 +102,11 @@ def avvia_whisper():
     registra("whisper_ko")
 
 
-def whisper_servizio(audio) -> "str | None":
+def whisper_servizio(audio, lingua_fissa: str = "it") -> "str | None":
     """None se il servizio non c'è: decide chi chiama se ripiegare."""
     confine = uuid.uuid4().hex
-    campi = {"response_format": "json", "temperature": "0.0", "language": "it",
-             **({"prompt": PROMPT_WHISPER} if PROMPT_WHISPER else {})}
+    campi = {"response_format": "json", "temperature": "0.0", "language": lingua_fissa,
+             **({"prompt": PROMPT_WHISPER} if PROMPT_WHISPER and lingua_fissa == "it" else {})}
     corpo = b"".join(f'--{confine}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
                      for k, v in campi.items())
     corpo += (f'--{confine}\r\nContent-Disposition: form-data; name="file"; filename="frase.wav"\r\n'
@@ -122,67 +139,84 @@ def rifinisci(testo):
     return re.sub(r"\b(?:v[uìi]?\s*p[iì]?\s*(?:enne|enna|n))\b", "VPN", testo, flags=re.I)
 
 
+def motore() -> str:
+    """Chi trascrive adesso la frase finita: uno solo, mai due da aspettare."""
+    if lingua == "auto":
+        return "parakeet" if LOCALE else "cloud" if SERVIZIO else "nessuno"
+    if SERVIZIO:
+        return "cloud"
+    if WHISPER.is_file():
+        return "whisper"
+    return "parakeet" if LOCALE else "nessuno"
+
+
+def lingue_disponibili() -> list:
+    fisse = bool(SERVIZIO) or WHISPER.is_file()
+    return [l for l in LINGUE if (l == "auto" and (LOCALE or SERVIZIO)) or (l != "auto" and fisse)]
+
+
 def pronto() -> bool:
-    if SERVIZIO is None:
+    m = motore()
+    if m == "parakeet":
         return modello is not None
-    return bool(config.chiave(SERVIZIO["chiave"], obbligatoria=False))
+    if m == "cloud":
+        return bool(config.chiave(SERVIZIO["chiave"], obbligatoria=False))
+    return m == "whisper"
+
+
+def serve_whisper() -> bool:
+    return WHISPER.is_file() and ((SECONDA_LETTURA and LOCALE) or (SERVIZIO is None and lingua != "auto"))
+
+
+def scegli_lingua(nuova: str) -> bool:
+    global lingua
+    if nuova not in lingue_disponibili():
+        return False
+    lingua = nuova
+    try:
+        FILE_LINGUA.write_text(json.dumps({"lingua": nuova}))
+    except OSError:
+        pass
+    registra("lingua", f"{nuova} ({motore()})")
+    if serve_whisper():
+        threading.Thread(target=avvia_whisper, daemon=True).start()
+    return True
 
 
 def trascrivi_frase(audio, fine: bool) -> str:
-    """Frase finita: cloud se scelto, Parakeet se il cloud non risponde. Parziali: solo Parakeet, mai il cloud.
-    Con Parakeet di riserva i comandi fissi («Apri Safari», «scorri») restano suoi: 0,1 s invece di mezzo secondo,
-    e una regola fissa scatta solo su una frase esatta. Tutto il resto, che va a Claude, lo trascrive il cloud."""
-    if SERVIZIO is not None and fine and modello is not None:
-        sentita = trascrivi(audio)
-        if sentita and (mac_veloce.fissa(sentita) or mac_veloce.regola(sentita)):
-            registra("stt_comando_locale")
-            return rifinisci(sentita)
-    if SERVIZIO is not None and fine:
-        testo = dal_cloud(audio)
-        if testo is not None or modello is None:
-            return testo or ""
+    """Parziali: solo Parakeet, per la capsula, mai un servizio. Frase finita: il motore della lingua scelta.
+    Se quel motore non risponde, Parakeet (se c'è) trascrive al suo posto: niente secondo giro da aspettare."""
+    if not fine:
+        return trascrivi(audio) if modello is not None else ""
+    m = motore()
+    fissa = None if lingua == "auto" else lingua
+    if m == "cloud":
+        testo = dal_cloud(audio, fissa)
+        if testo is not None:
+            return testo
+    elif m == "whisper":
+        t = time.time()
+        testo = whisper_servizio(audio, fissa)
+        if testo is not None:
+            registra("stt_whisper", f"{time.time() - t:.2f}s {fissa}")
+            return rifinisci(testo)
+        registra("stt_whisper_ko")
     if modello is None:
         return ""
     testo = trascrivi(audio)
-    return riascolta(audio, testo) if fine else testo
+    return riascolta(audio, testo) if m == "parakeet" else rifinisci(testo)
 
 
-def dal_cloud(audio) -> "str | None":
+def dal_cloud(audio, fissa=None) -> "str | None":
     """None se il servizio non ha risposto: chi chiama decide se ripiegare su Parakeet."""
     t = time.time()
     try:
-        testo = cloud.trascrivi(SERVIZIO, _wav(audio), PAROLE)
-        registra("stt_cloud", f"{time.time() - t:.2f}s {SERVIZIO['nome']}")
+        testo = cloud.trascrivi(SERVIZIO, _wav(audio), PAROLE, lingua=fissa)
+        registra("stt_cloud", f"{time.time() - t:.2f}s {SERVIZIO['nome']} {fissa or 'auto'}")
         return rifinisci(testo)
     except cloud.Errore as ex:
         registra("stt_cloud_ko", f"{SERVIZIO['nome']}: {ex}")
         return None
-
-
-def smista(testo, giro):
-    """Regole fisse e dettatura, poi lo smistatore. Se nessuno la prende, la frase è per Claude."""
-    esito = note_live.aggiorna(giro, testo, True) if testo else {"gestita": False}
-    if testo and not esito.get("gestita"):
-        esito = mac_veloce.prova(testo, giro)
-        registra("veloce", esito.pop("veloce", ""))
-    return esito
-
-
-def frase_finita(audio, giro):
-    """Col cloud e Parakeet di riserva: il percorso veloce lavora tutto sul testo di Parakeet, lo stesso su cui Jev
-    ha cominciato a decidere mentre l'utente parlava, quindi la sua scelta è già pronta. Il cloud trascrive solo
-    quello che va a Claude, dove mezzo secondo non si sente e una parola giusta conta. Se il cloud ha sentito
-    un'altra frase, lo smistatore la guarda una seconda volta: un comando storpiato da Parakeet non si perde."""
-    sentita = rifinisci(trascrivi(audio))
-    esito = smista(sentita, giro)
-    if esito.get("gestita"):
-        return sentita, esito
-    testo = dal_cloud(audio)
-    if testo is None:
-        return sentita, esito
-    if testo and mac_veloce._norma(testo) != mac_veloce._norma(sentita):
-        esito = smista(testo, uuid.uuid4().hex)  # chiave nuova: la dettatura del primo passaggio è chiusa
-    return testo, esito
 
 
 def riascolta(audio, testo):
@@ -190,7 +224,7 @@ def riascolta(audio, testo):
     if lettura.riempitivo(testo):
         registra("riempitivo")
         return ""
-    if (SECONDA_LETTURA and WHISPER.is_file()
+    if (SECONDA_LETTURA and lingua == "auto" and WHISPER.is_file()
             and lettura.serve_seconda(testo, len(audio) / 16000, sicura=mac_veloce.fissa(testo))):
         t = time.time()
         italiano = whisper_servizio(audio)
@@ -259,16 +293,30 @@ class Gestore(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/stato":
+            m = motore()
             self._json({"pronto": pronto(), "note_live": True, "revision": SOURCE_REVISION,
-                        "trascrizione": SERVIZIO["nome"] if SERVIZIO else "locale",
-                        "errore": bool(ERRORE_CONFIG) or (errore_caricamento and SERVIZIO is None)
-                                  or (SERVIZIO is not None and not pronto())})
+                        "lingua": lingua, "lingue": lingue_disponibili(),
+                        "trascrizione": SERVIZIO["nome"] if m == "cloud" else m,
+                        "errore": bool(ERRORE_CONFIG) or (m == "parakeet" and errore_caricamento)
+                                  or (m == "cloud" and not pronto())})
         else:
             self.send_error(404)
 
     def do_POST(self):
         if self.headers.get("Origin") not in (None, MCP):
             self.send_error(403)
+            return
+        if self.path == "/lingua":
+            # Solo dal menu di Voce su questo Mac: nessun Origin e l'indirizzo locale esatto.
+            if self.headers.get("Origin") is not None or self.headers.get("Host") != f"127.0.0.1:{PORTA}":
+                self.send_error(403)
+                return
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                nuova = json.loads(self.rfile.read(min(n, 200)) or b"{}").get("lingua")
+            except (ValueError, AttributeError):
+                nuova = None
+            self._json({"ok": scegli_lingua(nuova), "lingua": lingua}, 200 if nuova in LINGUE else 400)
             return
         if self.path == "/riprova":
             if self.headers.get("Origin") is not None or self.headers.get("Host") != f"127.0.0.1:{PORTA}":
@@ -311,12 +359,6 @@ class Gestore(BaseHTTPRequestHandler):
             self._json({"testo": ""})
             return
         t = time.time()
-        if live and live[2] == "fine" and SERVIZIO is not None and modello is not None:
-            testo, esito = frase_finita(audio, live[1])
-            mac_veloce.scarta(live[1])
-            registra("stt_live", f"{time.time()-t:.2f}s {fatta(testo, esito) if esito.get('gestita') else 'claude'}")
-            self._json({"testo": testo, **esito})
-            return
         testo = trascrivi_frase(audio, not live or live[2] == "fine")
         if live:
             fine = live[2] == "fine"
@@ -396,8 +438,9 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *a: _sys.exit(0))  # chiude anche Whisper, avviato da qui
     if ERRORE_CONFIG:
         registra("trascrizione_ko", ERRORE_CONFIG)
+    registra("lingua", f"{lingua} ({motore()})")
     if LOCALE:
         threading.Thread(target=lavoratore, daemon=True).start()
-    if SECONDA_LETTURA:  # col cloud la lingua è già fissata: la seconda lettura non serve
+    if serve_whisper():
         threading.Thread(target=avvia_whisper, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", PORTA), Gestore).serve_forever()

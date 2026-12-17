@@ -1,6 +1,7 @@
 """Cloud transcription is an option: the default stays local, a failing service falls back to Parakeet, keys stay out."""
 import ast
 import io
+import json
 import os
 import re
 import sys
@@ -53,6 +54,12 @@ class Service(unittest.TestCase):
         self.assertEqual([v for n, v in got if n == "keyterms"], ["SPID", "MePA"])   # one field per term
         self.assertIn(b"RIFF", r.data)
 
+    def test_language_left_to_the_service(self):
+        r = cloud.richiesta(cloud.servizio({"trascrizione": "elevenlabs"}), b"RIFF", [], "k", None)
+        self.assertNotIn("language_code", dict(fields(r)))
+        r = cloud.richiesta(cloud.servizio({"trascrizione": "groq"}), b"RIFF", [], "k", "en")
+        self.assertEqual(dict(fields(r))["language"], "en")
+
     def test_openai_compatible_request(self):
         for name, url in (("openai", "https://api.openai.com/v1/audio/transcriptions"),
                           ("groq", "https://api.groq.com/openai/v1/audio/transcriptions")):
@@ -83,119 +90,111 @@ class Service(unittest.TestCase):
             self.assertEqual(cloud.trascrivi(cloud.servizio({"trascrizione": "groq"}), b"RIFF"), "Entra con SPID")
 
 
-def ears(servizio, modello):
-    """The real trascrivi_frase of the ears service, with Parakeet and the network replaced."""
+def ears(servizio, modello, lingua="auto", locale=True, whisper_file=True, tmp=None):
+    """The real engine choice of the ears service, with Parakeet, Whisper and the network replaced."""
     path = SRC / "ears/voce_stt.py"
-    names = {"trascrivi_frase", "rifinisci", "pronto", "dal_cloud", "smista", "frase_finita"}
+    names = {"trascrivi_frase", "rifinisci", "pronto", "dal_cloud", "motore", "lingue_disponibili",
+             "scegli_lingua", "serve_whisper"}
     body = [n for n in ast.parse(path.read_text()).body if getattr(n, "name", "") in names]
     log = Mock()
-    ns = {"SERVIZIO": servizio, "modello": modello, "PAROLE": ["SPID"], "registra": log, "time": __import__("time"),
+    ns = {"SERVIZIO": servizio, "modello": modello, "lingua": lingua, "LOCALE": locale, "LINGUE": ("auto", "it", "en"),
+          "SECONDA_LETTURA": False, "WHISPER": SimpleNamespace(is_file=lambda: whisper_file),
+          "FILE_LINGUA": Path(tmp or "/nonexistent") / "lingua.json", "PAROLE": ["SPID"], "registra": log,
+          "time": __import__("time"), "json": __import__("json"), "threading": Mock(), "avvia_whisper": Mock(),
           "re": re, "cloud": cloud, "_wav": lambda a: b"RIFF", "trascrivi": Mock(return_value="parakeet"),
           "riascolta": Mock(side_effect=lambda a, t: t + " riletto"), "config": cloud.config,
-          "lettura": __import__("lettura"),
-          "uuid": __import__("uuid"), "note_live": SimpleNamespace(aggiorna=Mock(return_value={"gestita": False})),
-          "mac_veloce": SimpleNamespace(fissa=lambda t: t == "Apri Safari.", regola=lambda t: None,
-                                        _norma=lambda t: " ".join(re.sub(r"[^\w\s]", " ", t.casefold()).split()),
-                                        prova=Mock(return_value={"gestita": False, "veloce": ""}))}
+          "lettura": __import__("lettura"), "whisper_servizio": Mock(return_value="whisper")}
     exec(compile(ast.Module(body=body, type_ignores=[]), str(path), "exec"), ns)
     return ns, log
 
 
+ELEVEN = cloud.servizio({"trascrizione": "elevenlabs"})
+
+
 class SecondReading(unittest.TestCase):
-    def test_off_means_parakeet_alone(self):
+    def test_only_with_auto_and_only_when_on(self):
         path = SRC / "ears/voce_stt.py"
         body = [n for n in ast.parse(path.read_text()).body if getattr(n, "name", "") in {"riascolta", "rifinisci"}]
         whisper = Mock(return_value="Fai il login")
-        ns = {"SECONDA_LETTURA": False, "WHISPER": SimpleNamespace(is_file=lambda: True), "registra": Mock(), "re": re,
-              "time": __import__("time"), "lettura": __import__("lettura"), "whisper_servizio": whisper,
-              "whisper_comando": whisper, "mac_veloce": SimpleNamespace(fissa=lambda t: False)}
+        ns = {"SECONDA_LETTURA": False, "lingua": "auto", "WHISPER": SimpleNamespace(is_file=lambda: True),
+              "registra": Mock(), "re": re, "time": __import__("time"), "lettura": __import__("lettura"),
+              "whisper_servizio": whisper, "whisper_comando": whisper, "mac_veloce": SimpleNamespace(fissa=lambda t: False)}
         exec(compile(ast.Module(body=body, type_ignores=[]), str(path), "exec"), ns)
         self.assertEqual(ns["riascolta"]([0.0] * 16000, "File login"), "File login")
         whisper.assert_not_called()
         ns["SECONDA_LETTURA"] = True
         self.assertEqual(ns["riascolta"]([0.0] * 16000, "File login"), "Fai il login")
+        ns["lingua"] = "it"
+        whisper.reset_mock()
+        self.assertEqual(ns["riascolta"]([0.0] * 16000, "File login"), "File login")
+        whisper.assert_not_called()
 
 
 class Ears(unittest.TestCase):
-    def test_local_is_unchanged(self):
-        ns, _ = ears(None, object())
-        self.assertEqual(ns["trascrivi_frase"]([0.0], True), "parakeet riletto")
-        self.assertEqual(ns["trascrivi_frase"]([0.0], False), "parakeet")
-
-    def test_cloud_final_and_local_partials(self):
-        s = cloud.servizio({"trascrizione": "elevenlabs"})
-        ns, log = ears(s, object())
-        with patch.object(cloud, "trascrivi", return_value="Entra con SPID") as call:
-            self.assertEqual(ns["trascrivi_frase"]([0.0], True), "Entra con SPID")
-            self.assertEqual(ns["trascrivi_frase"]([0.0], False), "parakeet")   # captions never go to the cloud
-        call.assert_called_once()
-        self.assertIn("stt_cloud", [c.args[0] for c in log.call_args_list])
-
-    def test_commands_stay_local(self):
-        ns, log = ears(cloud.servizio({"trascrizione": "elevenlabs"}), object())
-        ns["trascrivi"].return_value = "Apri Safari."
+    def test_auto_is_parakeet_alone(self):
+        ns, _ = ears(ELEVEN, object(), "auto")
         with patch.object(cloud, "trascrivi") as call:
-            self.assertEqual(ns["trascrivi_frase"]([0.0], True), "Apri Safari.")
-        call.assert_not_called()                                              # a fixed command never waits for the cloud
-        ns["trascrivi"].return_value = "File login"
-        with patch.object(cloud, "trascrivi", return_value="Fai il login") as call:
-            self.assertEqual(ns["trascrivi_frase"]([0.0], True), "Fai il login")
-        call.assert_called_once()
-
-    def test_fast_path_uses_parakeet_text(self):
-        """Jev prepared its choice on Parakeet's partials: the final decision must use Parakeet's words too."""
-        ns, log = ears(cloud.servizio({"trascrizione": "elevenlabs"}), object())
-        ns["trascrivi"].return_value = "Vai su YouTube"
-        ns["mac_veloce"].prova.return_value = {"gestita": True, "azione": "sito", "veloce": ""}
-        with patch.object(cloud, "trascrivi") as call:
-            self.assertEqual(ns["frase_finita"]([0.0], "g1"), ("Vai su YouTube", {"gestita": True, "azione": "sito"}))
-        call.assert_not_called()
-        ns["mac_veloce"].prova.assert_called_once_with("Vai su YouTube", "g1")
-
-    def test_claude_gets_the_cloud_text(self):
-        ns, log = ears(cloud.servizio({"trascrizione": "elevenlabs"}), object())
-        ns["trascrivi"].return_value = "File login"
-        with patch.object(cloud, "trascrivi", return_value="Fai il login"):
-            testo, esito = ns["frase_finita"]([0.0], "g2")
-        self.assertEqual((testo, esito["gestita"]), ("Fai il login", False))
-        phrases = [c.args[0] for c in ns["mac_veloce"].prova.call_args_list]
-        self.assertEqual(phrases, ["File login", "Fai il login"])            # the router looks again at the better text
-        self.assertNotEqual(ns["mac_veloce"].prova.call_args_list[1].args[1], "g2")
-
-    def test_same_text_is_not_routed_twice(self):
-        ns, _ = ears(cloud.servizio({"trascrizione": "elevenlabs"}), object())
-        ns["trascrivi"].return_value = "Che ore sono?"
-        with patch.object(cloud, "trascrivi", return_value="Che ore sono"):
-            self.assertEqual(ns["frase_finita"]([0.0], "g3")[0], "Che ore sono")
-        ns["mac_veloce"].prova.assert_called_once()
-
-    def test_cloud_down_keeps_parakeet_text(self):
-        ns, _ = ears(cloud.servizio({"trascrizione": "elevenlabs"}), object())
-        ns["trascrivi"].return_value = "Che ore sono"
-        with patch.object(cloud, "trascrivi", side_effect=cloud.Errore("URLError")):
-            self.assertEqual(ns["frase_finita"]([0.0], "g4")[0], "Che ore sono")
-
-    def test_cloud_failure_falls_back(self):
-        s = cloud.servizio({"trascrizione": "elevenlabs"})
-        ns, log = ears(s, object())
-        with patch.object(cloud, "trascrivi", side_effect=cloud.Errore("HTTP 500")):
             self.assertEqual(ns["trascrivi_frase"]([0.0], True), "parakeet riletto")
-        ns, _ = ears(s, None)                                                 # cloud only: nothing to fall back on
+        call.assert_not_called()                                              # one engine, nothing else to wait for
+        self.assertEqual(ns["motore"](), "parakeet")
+
+    def test_fixed_language_goes_to_one_engine(self):
+        for lang in ("it", "en"):
+            ns, _ = ears(ELEVEN, object(), lang)
+            with patch.object(cloud, "trascrivi", return_value="Entra con SPID") as call:
+                self.assertEqual(ns["trascrivi_frase"]([0.0], True), "Entra con SPID")
+                self.assertEqual(ns["trascrivi_frase"]([0.0], False), "parakeet")   # captions: Parakeet, never the cloud
+            call.assert_called_once()
+            self.assertEqual(call.call_args.kwargs["lingua"], lang)
+            ns["trascrivi"].assert_called_once()
+
+    def test_fixed_language_without_cloud_uses_whisper(self):
+        ns, log = ears(None, object(), "it")
+        self.assertEqual(ns["motore"](), "whisper")
+        self.assertEqual(ns["trascrivi_frase"]([0.0], True), "whisper")
+        self.assertEqual(ns["whisper_servizio"].call_args.args[1], "it")
+        ns["whisper_servizio"].return_value = None                            # Whisper still loading: Parakeet, no rereading
+        self.assertEqual(ns["trascrivi_frase"]([0.0], True), "parakeet")
+
+    def test_cloud_failure_falls_back_without_a_second_wait(self):
+        ns, _ = ears(ELEVEN, object(), "it")
+        with patch.object(cloud, "trascrivi", side_effect=cloud.Errore("HTTP 500")):
+            self.assertEqual(ns["trascrivi_frase"]([0.0], True), "parakeet")
+        ns, _ = ears(ELEVEN, None, "it", locale=False)
         with patch.object(cloud, "trascrivi", side_effect=cloud.Errore("URLError")):
             self.assertEqual(ns["trascrivi_frase"]([0.0], True), "")
             self.assertEqual(ns["trascrivi_frase"]([0.0], False), "")
 
+    def test_auto_without_parakeet_lets_the_cloud_detect(self):
+        ns, _ = ears(ELEVEN, None, "auto", locale=False)
+        self.assertEqual(ns["motore"](), "cloud")
+        with patch.object(cloud, "trascrivi", return_value="Hello") as call:
+            self.assertEqual(ns["trascrivi_frase"]([0.0], True), "Hello")
+        self.assertIsNone(call.call_args.kwargs["lingua"])
+
+    def test_language_choice(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            ns, _ = ears(ELEVEN, object(), "auto", tmp=tmp)
+            self.assertEqual(ns["lingue_disponibili"](), ["auto", "it", "en"])
+            self.assertTrue(ns["scegli_lingua"]("en"))
+            self.assertEqual(ns["lingua"], "en")
+            self.assertEqual(json.loads((Path(tmp) / "lingua.json").read_text()), {"lingua": "en"})
+            self.assertFalse(ns["scegli_lingua"]("fr"))
+        ns, _ = ears(None, object(), "auto", whisper_file=False)
+        self.assertEqual(ns["lingue_disponibili"](), ["auto"])               # nothing can fix the language
+        self.assertFalse(ns["scegli_lingua"]("it"))
+
     def test_ready(self):
-        s = cloud.servizio({"trascrizione": "elevenlabs"})
-        ns, _ = ears(s, None)
+        ns, _ = ears(ELEVEN, None, "it")
         with patch.object(cloud.config, "chiave", return_value="k"):
             self.assertTrue(ns["pronto"]())
         with patch.object(cloud.config, "chiave", return_value=None):
             self.assertFalse(ns["pronto"]())
-        self.assertFalse(ears(None, None)[0]["pronto"]())
+        self.assertFalse(ears(None, None, "auto")[0]["pronto"]())
 
     def test_fillers_from_the_cloud(self):
-        ns, _ = ears(cloud.servizio({"trascrizione": "elevenlabs"}), None)
+        ns, _ = ears(ELEVEN, None, "it")
         with patch.object(cloud, "trascrivi", return_value="Mm mm."):
             self.assertEqual(ns["trascrivi_frase"]([0.0], True), "")
 

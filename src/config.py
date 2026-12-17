@@ -33,9 +33,10 @@ DEFAULT = {
         "utilizzo di claude": "https://claude.ai/settings/usage", "uso di claude": "https://claude.ai/settings/usage",
     },
     "parole": [],            # nomi propri e sigle che dici spesso: il servizio cloud li riceve tutti, Whisper i primi
-    "trascrizione": "locale",  # "locale" (Parakeet sul Mac) oppure "elevenlabs", "openai", "groq": vedi ears/cloud.py
-    "parakeet_di_riserva": False,
-    "seconda_lettura": True,   # in locale Whisper rilegge le frasi corte: meno errori, mezzo secondo in più; false = solo Parakeet  # col cloud tiene anche Parakeet: parole in diretta e riserva se il servizio cade
+    "lingua": "auto",          # "auto" (Parakeet, 0,1 s), "it" o "en" (lingua fissata, circa 0,5 s); si cambia dal menu di Voce
+    "trascrizione": "locale",  # motore delle lingue fissate: "locale" (Whisper) o "elevenlabs", "openai", "groq" (ears/cloud.py)
+    "parakeet": True,          # false: niente Parakeet né MLX, anche «auto» passa dal motore qui sopra
+    "seconda_lettura": True,   # con «auto» Whisper rilegge le frasi corte: meno errori, mezzo secondo in più
     "notion_pagine": {},     # titolo della pagina -> id di 32 caratteri (aperta con notion://)
     "sinonimi_pagine": {},   # titolo della pagina -> come la si chiama a voce (aiuta Jev e Gemini)
 }

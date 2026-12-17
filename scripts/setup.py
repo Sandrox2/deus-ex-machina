@@ -56,8 +56,10 @@ def transcription_issues(cfg):
         return
     if service and not cloud.config.chiave(service["chiave"], obbligatoria=False):
         yield f"Transcription «{service['nome']}» needs {service['chiave']} in {cloud.config.FILE_ENV}"
-    if (not service or cfg.get("parakeet_di_riserva")) and platform.machine() != "arm64":
-        yield "Parakeet runs only on Apple Silicon: set «trascrizione» to a cloud service."
+    if cfg.get("parakeet", True) is not False and platform.machine() != "arm64":
+        yield "Parakeet runs only on Apple Silicon: set «parakeet» to false and «trascrizione» to a cloud service."
+    if cfg.get("lingua", "auto") not in ("auto", "it", "en"):
+        yield "«lingua» must be auto, it or en."
 
 
 def issues(require_installed=False):
