@@ -6,7 +6,10 @@ work=$(mktemp -d "$PWD/build/Voce.XXXXXXXX")
 app="$work/Voce.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp macos/Voce/Info.plist "$app/Contents/Info.plist"
-cp macos/Voce/Avvia-Claude.command macos/Voce/Bridge.js "$app/Contents/Resources/"
+revision=$(git rev-parse HEAD)
+if [[ -n $(git status --porcelain --untracked-files=normal) ]]; then revision="dev-$revision"; fi
+plutil -insert GitCommit -string "$revision" "$app/Contents/Info.plist"
+cp macos/Voce/Avvia-Claude.command macos/Voce/Terminal.applescript "$app/Contents/Resources/"
 mkdir -p "$work/Voce.iconset"
 swift -module-cache-path "$PWD/build/Modules" scripts/icon.swift "$work/Voce.iconset"
 iconutil -c icns "$work/Voce.iconset" -o "$app/Contents/Resources/Voce.icns"

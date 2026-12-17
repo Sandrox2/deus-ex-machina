@@ -23,3 +23,39 @@ precondition(c.update(server: true, ears: true, pid: 13))
 c.pageReady = true
 precondition(!c.wantsMic && !c.canStart)
 print("OK: trusted navigation, reconnection, different session")
+import AVFoundation
+var detector = Detector()
+var starts = 0, ends = 0, partials = 0
+for n in 0..<115 {
+    let events = detector.push([Float](repeating: (20..<80).contains(n) ? 0.045 : 0, count:320), output:false)
+    for e in events {
+        switch e {
+        case .begin: starts += 1
+        case .partial: partials += 1
+        case .end(let audio):
+            precondition(audio.count >= 19200)
+            ends += 1
+            precondition(n == 96)
+        }
+    }
+}
+precondition(starts == 1 && ends == 1 && partials > 0)
+precondition(!Detector.echo("No, aspetta", "No, aspetta"))
+precondition(Detector.echo("Ti sento forte e chiaro", "Sì, ti sento forte e chiaro"))
+let input = AVAudioFormat(standardFormatWithSampleRate:44100,channels:1)!
+let converter = InputConverter(input)!
+let samples = AVAudioPCMBuffer(pcmFormat:input,frameCapacity:4410)!
+samples.frameLength = 4410
+for i in 0..<4410 { samples.floatChannelData![0][i] = sin(Float(i) * 0.0627) }
+let total = (0..<10).map { _ in converter.convert(samples).count }.reduce(0,+)
+precondition(abs(total - 16000) < 320) // initial converter priming, less than one frame
+let steady = (0..<10).map { _ in converter.convert(samples).count }.reduce(0,+)
+precondition(abs(steady - 16000) < 320) // AVAudioConverter buffers partial packets
+let longRun = (0..<100).map { _ in converter.convert(samples).count }.reduce(0,+)
+precondition(abs(longRun - 160000) < 320)
+MainActor.assumeIsolated {
+    let pcm = Audio.pcm([0,0,0xff,0x7f,0,0x80], format:AVAudioFormat(standardFormatWithSampleRate:24000,channels:1)!)!
+    let values = pcm.floatChannelData![0]
+    precondition(values[0] == 0 && values[1] > 0.999 && values[2] == -1)
+}
+print("OK: 44.1 kHz to 16 kHz, speech boundaries, interruption, PCM playback conversion")
