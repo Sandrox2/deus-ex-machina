@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["parakeet-mlx", "numpy"]
 # ///
-"""Orecchie locali della voce: Parakeet TDT 0.6b v3 (MLX) sul megamac, al posto di Gemini.
+"""Orecchie locali della voce: Parakeet TDT 0.6b v3 (MLX) sul Mac, al posto di Gemini.
 
 La pagina della voce (http://127.0.0.1:18770) riconosce da sola quando l'utente smette di parlare (VAD Silero nel browser)
 e manda qui l'audio della frase: float32 mono 16 kHz, grezzo. Qui si trascrive (circa 0,1 s) e la frase va

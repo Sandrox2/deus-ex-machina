@@ -72,7 +72,7 @@ def voce_di_claude(testo: str) -> tuple[bytes, str]:
         return sintesi_mac(testo)
 
 
-def chiave_lemo() -> str:
+def chiave_elevenlabs() -> str:
     """Chiave ElevenLabs: ELEVENLABS_API_KEY da ambiente o dal file env (VOCE_ENV_FILE)."""
     return config.chiave("ELEVENLABS_API_KEY")
 
@@ -84,7 +84,7 @@ def apri_flusso(testo: str):
                                            "use_speaker_boost": True, "speed": 1.15}}).encode()
     req = urllib.request.Request(
         f"https://api.elevenlabs.io/v1/text-to-speech/{VOICE_ID}/stream?output_format=pcm_24000&optimize_streaming_latency=4",
-        data=corpo, headers={"xi-api-key": chiave_lemo(), "Content-Type": "application/json"})
+        data=corpo, headers={"xi-api-key": chiave_elevenlabs(), "Content-Type": "application/json"})
     return urllib.request.urlopen(req, timeout=30)
 
 
@@ -94,7 +94,7 @@ def sintesi(testo: str) -> bytes:
                         "voice_settings": {"stability": 0.5, "similarity_boost": 0.9, "style": 0.2,
                                            "use_speaker_boost": True, "speed": 1.15}}).encode()
     req = urllib.request.Request(f"https://api.elevenlabs.io/v1/text-to-speech/{VOICE_ID}",
-                                 data=corpo, headers={"xi-api-key": chiave_lemo(),
+                                 data=corpo, headers={"xi-api-key": chiave_elevenlabs(),
                                                       "Content-Type": "application/json", "Accept": "audio/mpeg"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.read()

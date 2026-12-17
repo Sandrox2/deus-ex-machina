@@ -2,6 +2,10 @@
 
 **Talk to Claude Code. Watch your Mac do the work.**
 
+The best voice assistants answer in half a second and know nothing about your work: they cannot see your files, your mail or the app in front of you. The agents that have all the context and the tools, like Claude Code, take ten or twenty seconds a turn, which is too slow to talk to.
+
+Deus ex Machina puts a fast voice in front of the agent you already use. A simple command runs on the Mac in a fraction of a second, and everything else reaches Claude with the full context and what is on your screen.
+
 Say *“Apri Safari”* and Safari opens. Ask *“Who should I call back?”* and the same Claude Code session can work through the context, files and tools you have given it. Speak over the answer and playback stops so you can change direction.
 
 Deus ex Machina connects a live microphone, a streaming voice and control of Mac apps to the Claude Code session you already use. The spoken commands and skills are currently in **Italian**. The English translations below explain the examples.
@@ -86,7 +90,7 @@ We also found a delay in ordinary conversation. Of 109 requests sent to Jev in a
 
 ## Try it on your Mac
 
-You need an Apple Silicon Mac, Safari, Python 3.11+, Claude Code, uv and Cua Driver. See the [installation guide](docs/SETUP.md) for permissions and API keys. Repository access is required.
+You need an Apple Silicon Mac, Safari, Python 3.11+, Claude Code, uv and Cua Driver. See the [installation guide](docs/SETUP.md) for permissions and API keys.
 
 ```bash
 git clone https://github.com/Sandrox2/deus-ex-machina.git
@@ -105,7 +109,7 @@ Start a new Claude Code session, type **“Parliamo a voce”**, then speak in V
 
 ### Sharing with a team of eight
 
-Each person installs their own copy on their Mac, signs in to their own Claude Code account and chooses their own voice, sites, Notion pages and permitted apps. Give teammates access to the private repository. Keep credentials, recordings, logs and personal workspace files out of the shared copy.
+Each person installs their own copy on their Mac, signs in to their own Claude Code account and chooses their own voice, sites, Notion pages and permitted apps. The repository is public: keep credentials, recordings, logs and personal workspace files out of it.
 
 Microphone audio is transcribed locally. Jev can receive partial or final text and the frontmost app name. Claude receives requests that need its help. External speech providers receive answers for synthesis. The [privacy notes](docs/SETUP.md#privacy-and-permissions) explain what stays on disk and which settings to review.
 
