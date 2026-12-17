@@ -1,18 +1,10 @@
 {
-  "_nota": "Copia questo file in config/config.json (ignorato da git) e metti i tuoi dati. Le chiavi API NON vanno qui: stanno nell'ambiente o in ~/.config/deus-ex-machina/.env.",
+  "_nota": "Copy to config/config.json. Put keys in ~/.config/deus-ex-machina/.env.",
   "nome_utente": "l'utente",
   "elevenlabs_voice_id": "nPczCjzI2devNBz1zQrb",
   "elevenlabs_model_id": "eleven_flash_v2_5",
   "whisper_modello": "~/Library/Application Support/ru.starmel.OpenSuperWhisper/whisper-models/ggml-large-v3-turbo.bin",
-  "siti": {
-    "youtube": "https://www.youtube.com/",
-    "github": "https://github.com/",
-    "il mio sito": "https://example.com/"
-  },
-  "notion_pagine": {
-    "Pagina di esempio": "<ID_PAGINA_NOTION_DI_32_CARATTERI>"
-  },
-  "sinonimi_pagine": {
-    "Pagina di esempio": "come la chiami a voce, parole alternative"
-  }
+  "siti": {},
+  "notion_pagine": {},
+  "sinonimi_pagine": {}
 }

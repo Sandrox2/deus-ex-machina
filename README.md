@@ -1,80 +1,121 @@
 # Deus ex Machina
 
-**Talk to Claude Code. Your Mac listens, answers, and does it.**
+**Talk to Claude Code. Watch your Mac do the work.**
 
-Deus ex Machina turns Claude Code into a voice-first agent for macOS. You speak; speech is transcribed on-device in ~0.1 s; simple commands ("open Notes", "go to YouTube", "scroll down", "pause the music") run instantly without waiting for an LLM; everything else goes to Claude Code, which answers out loud and drives your apps.
+Say *“Apri Safari”* and Safari opens. Ask *“Who should I call back?”* and the same Claude Code session can work through the context, files and tools you have given it. Speak over the answer and playback stops so you can change direction.
 
-Built for daily use. Italian-first today; the pieces are language-agnostic.
+Deus ex Machina connects a live microphone, a streaming voice and control of Mac apps to the Claude Code session you already use. The spoken commands and skills are currently in **Italian**. The English translations below explain the examples.
 
-## Why
+[Set up your Mac](docs/SETUP.md) · [Explore the architecture](docs/ARCHITECTURE.md) · [Measure latency](docs/ARCHITECTURE.md#measuring-latency)
 
-Voice assistants are either fast and dumb (fixed commands) or smart and slow (every word round-trips through a large model). Using a coding agent as a computer agent makes the second problem worse: a click that should take 100 ms takes 5 seconds.
+## What we built
 
-It splits the work by how hard it is:
+The first version had **2,148 lines of runtime code, two MCP servers, two skills and four components**.
 
-| Layer | Handles | Latency |
+| Component | What it does | Technology |
 |---|---|---|
-| Fixed rules (regex) | "open Safari", "volume up", "next tab" | ~0.05 s |
-| Fast router (Jev, closed-choice) | free phrasing of known actions, mis-transcriptions | ~0.35 s |
-| Claude Code | everything else: email, calendar, files, multi-step work | seconds |
+| 👂 [Ears](src/ears/) | Detects when you speak and transcribes your voice on your Mac | Silero VAD, Parakeet, MLX |
+| 🗣️ [Voice](src/voice/) | Streams Claude’s answer and stops playback when you interrupt | ElevenLabs, optional Gemini TTS, macOS speech |
+| 🧠 [Router](src/router/) | Chooses how to handle each request and starts preparing a decision while you speak | Local rules, Jev, Claude Code |
+| 🙌 [Hands](src/hands/) | Inspects windows, clicks, types and uses native Mac commands | Cua Driver, AppleScript, macOS |
 
-The router starts deciding on partial transcripts while you are still talking, so the action is often ready the moment you stop.
+**MCP servers give Claude tools. Skills teach Claude when to use them.** The [Voce skill](skills/voce/SKILL.md) keeps the conversation going, checks for corrections and skips spoken acknowledgements after visible actions. The [Mani skill](skills/mani/SKILL.md) teaches Claude how to select a window, perform a gesture and check the result.
 
-## How it works
+The repository includes the Voce MCP server and the launcher and permission manifest for the Mani MCP server. [Cua Driver](https://github.com/trycua) provides the Mani server executable and is installed separately.
 
-Four parts, each in its own folder under `src/` and tunable on its own:
+## Why some commands feel instant
 
-1. **`ears/`: on-device speech recognition.** Silero VAD in a Safari page detects end of speech (~450 ms of silence). Parakeet TDT 0.6b v3 on MLX transcribes in ~0.1-0.3 s. Audio never leaves the Mac. Suspicious transcripts get a second pass with Whisper.
-2. **`voice/`: Claude's voice and the MCP server.** Claude Code calls `voce_ascolta` (listen) and `voce_rispondi` (speak). Replies stream from ElevenLabs word by word (~0.3 s to first audio), with Gemini TTS and macOS `say` as fallbacks. Talk over it and it stops (barge-in).
-3. **`router/`: the fast path.** Phrases the fixed rules miss go to Jev (TypeSafe), which picks from a closed list of actions, apps, sites and Notion pages with a calibrated confidence. Below threshold, the phrase goes to Claude. Gemini Flash Lite is an optional second opinion (`SOLO_JEV = False`).
-4. **`hands/`: actions on the Mac.** AppleScript for what it can do fast (Safari tabs, Music, volume, opening apps); [Cua Driver](https://github.com/trycua) for clicks, keys and menus in any app, running as a daemon bounded by an allow-list manifest.
+Opening a browser and deciding which customer to call require very different amounts of work. The router gives each request the shortest path it can handle.
 
-Full flow, ports and measured latencies: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-## Quickstart
-
-Requirements: macOS on Apple Silicon, [Claude Code](https://claude.com/claude-code), [uv](https://docs.astral.sh/uv/), [Cua Driver](https://github.com/trycua) in `/Applications/CuaDriver.app`, API keys for ElevenLabs, TypeSafe (Jev) and, optionally, Gemini.
-
-```bash
-git clone https://github.com/Sandrox2/deus-ex-machina ~/deus-ex-machina
-mkdir -p ~/.config/deus-ex-machina && cp ~/deus-ex-machina/config/env.example ~/.config/deus-ex-machina/.env   # fill in the keys
-cp ~/deus-ex-machina/config/config.example.json ~/deus-ex-machina/config/config.json                   # your sites, Notion pages, voice
-cp ~/deus-ex-machina/config/manifest-mani.example.yaml ~/.cua-driver/manifest-mani.yaml         # apps Claude may touch
-
-claude mcp add voce -s user -- uv run --script ~/deus-ex-machina/src/voice/voce_mcp.py
-claude mcp add mani -s user -- ~/deus-ex-machina/src/hands/cua-mani mcp
-cp -r ~/deus-ex-machina/skills/voce ~/deus-ex-machina/skills/mani ~/.claude/skills/
+```text
+                         YOU SPEAK
+                             │
+                   Local transcription
+                             │
+             ┌───────────────┼────────────────┐
+             ▼               ▼                ▼
+         Local rules        Jev           Claude Code
+         Exact match    Known action     Context & tools
+          ~0.05 s         ~0.35 s           Seconds
+             │               │                │
+             └───────────────┼────────────────┘
+                             ▼
+                       YOUR MAC ACTS
 ```
 
-Grant macOS permissions (microphone for Safari; Accessibility and Screen Recording for Cua Driver), open Claude Code and say "voce" or "parliamo a voce". Safari opens the mic page; press **Parla**.
+These are illustrative times for individual steps. A full turn also includes detecting the end of speech, transcription, app response and, for spoken answers, voice generation.
 
-Keys can also come from the environment or any file set in `VOCE_ENV_FILE`. They are never read from the repo. `config/config.json` and `data/` are git-ignored.
+| What you say | How it works |
+|---|---|
+| *“Apri Safari.”* — Open Safari. | A local rule opens Safari and keeps the microphone tab available. |
+| *“Portami sulla pipeline commerciale.”* — Take me to the sales pipeline. | Jev can match your wording to a configured Notion page. The Mac opens its direct link. |
+| *“Guarda la pipeline, confrontala con le ultime email e dimmi chi devo richiamare.”* — Compare the pipeline with recent emails and tell me who to call back. | Claude Code receives the full request and can use your connected tools. This example requires access to your email and pipeline. |
 
-## Tuning knobs
+### A head start while you speak
 
-| Part | Knob | Where |
-|---|---|---|
-| ears | end-of-speech silence (`redemptionMs: 450`), VAD thresholds, model | `src/voice/voce_mcp.html`, `carica()` in `src/ears/voce_stt.py` |
-| ears | partial transcript interval (6400 samples, ~0.4 s) | `src/voice/voce_mcp.html` |
-| voice | ElevenLabs model (`eleven_flash_v2_5`), voice id, speed | `config/config.json`, `apri_flusso` in `src/voice/voce_mcp.py` |
-| router | confidence thresholds (`SOGLIA_JEV`, 0.65 to open, 0.8 to close) | `src/router/mac_veloce.py` |
-| router | actions, sites, Notion pages, spoken synonyms | `AZIONI` in `mac_veloce.py`, `config/config.json` |
-| hands | which apps Claude may touch | `~/.cua-driver/manifest-mani.yaml` |
+Imagine saying *“Portami sulla pipeline…”* and pausing. The Mac has already transcribed part of the sentence. Jev can start choosing a destination during that pause. If you finish with *“…anzi, aspetta”* (“actually, wait”), the earlier choice is discarded.
 
-Edits to the router and the fixed rules hot-reload: no restart needed.
+Only the **router** gets this head start. Claude Code receives the final request. Jev can prepare a choice, but it never clicks or types from a partial transcript. Live dictation in Notes is a separate feature that can write stable words as you speak.
 
-## Privacy
+The router now sends clear questions, corrections and longer requests straight to Claude. If Jev is still deciding when a command arrives, the default path waits at most another 600 ms for that choice.
 
-1. **Audio stays on the Mac.** VAD and transcription run locally.
-2. **Claude's replies** are sent to ElevenLabs for speech (Google if it falls back to Gemini TTS). Don't have it read secrets aloud.
-3. **Command text** the fixed rules don't catch goes to TypeSafe (and Google, if Gemini is on), together with the name of the front app.
-4. **The local log** `data/voce_registro.jsonl` stores recognized phrases. It is git-ignored; delete it whenever you like.
-5. **Keys** live outside the repo, in the environment or a `.env` file.
+## One night of measurements
 
-## Status
+During development on an Apple Silicon Mac, we asked for the same Notion sales pipeline in two different ways. The first path opened search and entered the page name. The second used the page ID and a decision that Jev had already started preparing.
 
-Working daily on one Mac since December 2026. Code comments and the skills are in Italian; the voice commands are Italian. Not yet packaged: expect to edit paths. The mic page loads `onnxruntime-web` and `vad-web` from jsDelivr.
+| Recorded operation | Time |
+|---|---:|
+| Median local transcription across 171 samples | 120 ms |
+| Open Safari, one run | 250 ms |
+| Find the sales pipeline through Notion search | 2.45 s |
+| Open the sales pipeline by direct link | **210 ms** |
 
-Next: more actions as deep links (sub-100 ms), multi-step commands without pauses, background input where apps allow it, an on-device router to drop the last network hop.
+The direct run was **about 11.7× faster**. These two observations include processing from receipt of the final audio through command completion. They exclude the silence before submission and any time the app takes to finish rendering. They are individual runs, with different wording and routing conditions.
 
-License: not chosen yet. All rights reserved until then.
+We also found a delay in ordinary conversation. Of 109 requests sent to Jev in a later session, 105 returned no action. Replaying those transcripts offline through the new filter would skip **66 of 109** calls. In 64 of those cases Jev had returned no action after a median wait of **450 ms**. The other two now go to Claude for interpretation. This replay measures routing decisions. Live speed still depends on the Mac, network and Claude’s workload.
+
+## Try it on your Mac
+
+You need an Apple Silicon Mac, Safari, Python 3.11+, Claude Code, uv and Cua Driver. See the [installation guide](docs/SETUP.md) for permissions and API keys. Repository access is required.
+
+```bash
+git clone https://github.com/Sandrox2/deus-ex-machina.git
+cd deus-ex-machina
+python3 scripts/setup.py --prepare
+```
+
+Review your local settings and the apps in the permissions manifest. Then run the checks and register both MCP servers.
+
+```bash
+python3 scripts/setup.py --check
+python3 scripts/setup.py --install
+```
+
+Start a new Claude Code session, type **“Parliamo a voce”**, then press **Parla** in Safari and allow microphone access. Try *“Apri Safari”* followed by *“Che cosa puoi fare?”*
+
+### Sharing with a team
+
+Each person installs their own copy on their Mac, signs in to their own Claude Code account and chooses their own voice, sites, Notion pages and permitted apps. Give teammates access to the private repository. Keep credentials, recordings, logs and personal workspace files out of the shared copy.
+
+Microphone audio is transcribed locally. Jev can receive partial or final text and the frontmost app name. Claude receives requests that need its help. External speech providers receive answers for synthesis. The [privacy notes](docs/SETUP.md#privacy-and-permissions) explain what stays on disk and which settings to review.
+
+## Repository map
+
+```text
+deus-ex-machina/
+├── src/
+│   ├── ears/       # Local speech recognition
+│   ├── voice/      # Voce MCP server and Safari microphone page
+│   ├── router/     # Rules, early decisions and fallback
+│   ├── hands/      # Mani launcher, window checks and Mac actions
+│   └── config.py   # Per-user settings
+├── skills/
+│   ├── mani/       # How Claude operates the Mac
+│   └── voce/       # How Claude conducts a conversation
+├── config/         # Examples only
+├── scripts/        # Installation, MCP checks and latency reports
+├── tests/          # Offline routing, setup and browser tests
+└── docs/           # Setup and technical details
+```
+
+**Status** — Working prototype. Tested on one Mac. A clean installation on a second Mac is still pending. No license has been selected.

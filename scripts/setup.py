@@ -1,0 +1,117 @@
+"""Set up a private installation for one Claude Code user. Existing files are preserved."""
+import argparse
+import json
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import shlex
+
+ROOT = Path(__file__).resolve().parents[1]
+HOME = Path.home()
+DRIVER = Path("/Applications/CuaDriver.app/Contents/MacOS/cua-driver")
+SKILLS = HOME / ".claude/skills"
+FILES = {
+    HOME / ".config/deus-ex-machina/.env": ROOT / "config/env.example",
+    ROOT / "config/config.json": ROOT / "config/config.example.json",
+    HOME / ".cua-driver/manifest-mani.yaml": ROOT / "config/manifest-mani.example.yaml",
+}
+
+
+def servers():
+    return {
+        "voce": [shutil.which("uv") or "uv", "run", "--script", str(ROOT / "src/voice/voce_mcp.py")],
+        "mani": [str(ROOT / "src/hands/cua-mani"), "mcp"],
+    }
+
+
+def skill(name):
+    template = (ROOT / "skills" / name / "SKILL.md").read_text()
+    # YAML single-quoted command containing a shell-quoted absolute path.
+    hook = shlex.quote(str(ROOT / "src/hands/voce_focus.py")).replace("'", "''")
+    return template.replace('"$HOME/deus-ex-machina/src/hands/voce_focus.py"', hook)
+
+
+def prepare():
+    for dest, source in FILES.items():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists() or dest.is_symlink():
+            print("Kept", dest)
+            continue
+        with dest.open("x") as f:
+            dest.chmod(0o600)
+            f.write(source.read_text())
+        print("Created", dest)
+
+
+def installed():
+    config = HOME / ".claude.json"
+    if not config.exists():
+        return {}
+    return json.loads(config.read_text()).get("mcpServers", {})
+
+
+def issues():
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        yield "Use a native Apple Silicon macOS shell."
+    if sys.version_info < (3, 11):
+        yield "Python 3.11+ required."
+    for exe in ("uv", "claude"):
+        if not shutil.which(exe):
+            yield f"Missing command: {exe}"
+    if not DRIVER.is_file():
+        yield f"Missing Cua Driver: {DRIVER}"
+    for path in FILES:
+        if not path.is_file():
+            yield f"Missing {path}. Run --prepare first."
+    if (ROOT / "config/config.json").is_file():
+        try:
+            cfg = json.loads((ROOT / "config/config.json").read_text())
+            if not isinstance(cfg, dict):
+                raise ValueError()
+        except ValueError:
+            yield "Invalid config/config.json"
+    existing = installed()
+    for name, cmd in servers().items():
+        target = SKILLS / name
+        if target.is_symlink() or (target.exists() and
+                (not (target / "SKILL.md").is_file() or (target / "SKILL.md").read_text() != skill(name))):
+            yield f"Different skill already present: {target}"
+        if name in existing:
+            item = existing[name]
+            if [item.get("command"), *item.get("args", [])] != cmd:
+                yield f"Different user MCP already registered: {name}"
+
+
+def install():
+    existing = installed()
+    for name, cmd in servers().items():
+        target = SKILLS / name
+        if not target.exists():
+            target.mkdir(parents=True)
+            with (target / "SKILL.md").open("x") as f:
+                f.write(skill(name))
+        if name not in existing:
+            subprocess.run(["claude", "mcp", "add", name, "-s", "user", "--", *cmd], check=True)
+        print(f"Ready: {name}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--prepare", action="store_true", help="Create missing settings for review")
+    mode.add_argument("--check", action="store_true", help="Check prerequisites and conflicts (default)")
+    mode.add_argument("--install", action="store_true", help="Install skills and register both MCP servers")
+    args = parser.parse_args()
+    if args.prepare:
+        prepare()
+        print("Review the app manifest and settings before --install.")
+    else:
+        errors = list(issues())
+        if errors:
+            sys.exit("\n".join(errors))
+        if args.install:
+            install()
+        else:
+            print("Prerequisites and paths OK. Permissions and API keys require a separate check.")

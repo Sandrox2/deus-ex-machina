@@ -9,13 +9,13 @@ microphone (Safari page on 127.0.0.1:8770)
    |  Silero VAD in the browser: start and end of speech (~0.45 s of silence)
    v
 Parakeet on MLX (ears/voce_stt.py, 127.0.0.1:8771)
-   |  partials every ~0.4 s -> /live/<id>/parziale   (router starts deciding early)
+   |  partial transcripts -> /live/<id>/parziale   (router starts deciding early)
    |  full phrase           -> /live/<id>/fine       (+ Whisper second pass if suspicious)
    v
 fixed rules (hands/note_live.py): apps, sites, tabs, music, volume, dictation into Notes
    |  handled? yes -> run on the Mac, Claude never sees it
    v no
-router (router/mac_veloce.py): Jev picks from a closed list of actions
+router (router/mac_veloce.py): exact rules, Claude bypass, or Jev closed choices
    |  optional Gemini Flash Lite (SOLO_JEV = False)
    |  confident? yes -> run (osascript / Cua Driver / deep link), Claude never sees it
    v no
@@ -50,7 +50,38 @@ Everything binds to 127.0.0.1 only. POST requests with an `Origin` other than th
 | Cua Driver `run_steps` | ~0.5-1 s |
 | Notion search via Cmd+K | ~2-3 s |
 
-Because partials arrive every ~0.4 s, the router (`mac_veloce.anticipa`) often has its decision cached before the phrase ends.
+## How early decisions work
+
+Safari buffers up to eight frames before speech detection. The first partial is eligible at 12,288 samples (768 ms of buffered audio at 16 kHz, including pre-roll). The next target is 6,400 samples later. When Silero reports about 64 ms below the speech threshold, the page can send an extra partial before the normal 450 ms end-of-speech window expires. Requests are serialized within each utterance. Ordinary partials stop after roughly three seconds, with longer handling for opening apps and Notes dictation.
+
+The local rules run first. The router filters clear questions, corrections and, in Jev-only mode, phrases over seven normalized words. This heuristic can hand a long but simple command to Claude. A short ambiguous command can still require Jev. Jev receives partial text and a set of known choices. The selection is speculative. It is reused only for matching normalized text and the same utterance ID within four seconds.
+
+At most four model decisions run concurrently. With the default Jev-only setting, the final handler allows up to 600 ms of additional decision time. A late worker can return data but cannot execute an action. This limit excludes speech detection, transcription, gesture execution and Claude. Corrections can invalidate prepared choices. They cannot revoke a gesture already executed. Live Notes dictation has its own partial-write protocol.
+
+## Measuring latency
+
+Run these commands from the repository root. Python tests use mock model responses and Mac actions. The Node test simulates microphone frames. Neither requires live credentials.
+
+```bash
+python3 -m unittest discover -s tests
+node tests/voice.js
+python3 scripts/latency.py
+```
+
+The report accepts a local JSONL path and optional ISO local times with `--start` and `--end`. It never replays actions. For old logs it applies the current text filter offline. Truncated records may be incomplete. For current logs it separates decision wait from time spent executing the action. The queue summary includes single requests matched to the following Claude read, excluding grouped requests.
+
+| Field | Meaning |
+|---|---|
+| `pronta` | Choice available when the final handler checked |
+| `in_corso` | Matching partial, still waiting for the choice |
+| `assente` | No reusable partial |
+| `saltata` | Sent straight to Claude |
+| `locale` | An exact router rule matched |
+| `errore` | The router failed or exceeded its wait budget |
+| `decisione_ms` | Time in the final routing step |
+| `gesto_ms` | Time in the command execution step |
+
+Earlier logs marked both ready and unfinished matches as `anticipata`. They cannot establish how often the decision was ready. The browser waits for outstanding partial requests, so model timing alone cannot measure perceived latency. To benchmark the whole experience, time from the end of speech until the window visibly changes or the first audible reply begins.
 
 ## Command safety
 
@@ -58,7 +89,7 @@ Because partials arrive every ~0.4 s, the router (`mac_veloce.anticipa`) often h
 2. Free text (a Google query, a tab keyword) enters scripts as an argument, never as code.
 3. The Safari tab holding the mic is never closed, reloaded or navigated by commands.
 4. When in doubt, the phrase goes to Claude: any router error, timeout or low confidence falls back to it.
-5. The Cua Driver daemon is bounded: only the tools and apps in the manifest.
+5. Cua Driver is limited to the tools and apps in its manifest. Direct macOS commands are governed separately by system permissions.
 
 ## Data on disk
 
