@@ -21,6 +21,7 @@ import AVFoundation
     var onError: ((String) -> Void)?
     var onReady: (() -> Void)?
     var onPartial: ((String) -> Void)?
+    var onDevice: ((String) -> Void)?
     private var lastSignal = Date()
     // Buffers keep arriving but every sample is zero: the input is dead even though the engine runs.
     private var deaf: Bool { Date().timeIntervalSince(lastSignal) > 6 }
@@ -39,6 +40,8 @@ import AVFoundation
             self.report()
         }
         audio.onFailure = { [weak self] in self?.onError?($0) }
+        audio.onChange = { [weak self] in self?.report() }
+        audio.onDevice = { [weak self] in self?.onDevice?($0) }
         running = true
         lastSignal = Date()
         try audio.start()
@@ -53,7 +56,8 @@ import AVFoundation
         audio.stop()
     }
     private func report() {
-        onState?(audio.playing ? "output" : detector.speaking ? "input" : deaf ? "deaf" : "ready", detector.level)
+        onState?(audio.settling ? "switch" : audio.playing ? "output" : detector.speaking ? "input"
+                 : deaf ? "deaf" : "ready", detector.level)
     }
     private func receive(_ samples: [Float]) {
         guard running else { return }
@@ -149,8 +153,15 @@ import AVFoundation
                     throw Audio.AudioError.badResponse
                 }
                 guard let text = item["testo"] as? String, !text.isEmpty else { continue }
+                // Someone is talking: hold the answer for the next pause instead of dropping it unheard.
+                var waited = 0
+                while running && !Task.isCancelled && (detector.speaking || audio.settling) && waited < 300 {
+                    try await Task.sleep(nanoseconds:50_000_000)
+                    waited += 1
+                }
+                guard running, !Task.isCancelled else { return }
+                if detector.speaking || audio.settling { onLine?("Claude (non detta)",text); continue }
                 onLine?("Claude",text)
-                if detector.speaking { continue }
                 lastReply = text
                 audio.speak(text)
                 while running && audio.playing { try await Task.sleep(nanoseconds:50_000_000) }

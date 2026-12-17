@@ -64,7 +64,7 @@ enum MicrophoneUse {
     static let ignored = ["com.apple.corespeech", "com.apple.assistant", "com.apple.siri",
                           "com.apple.SpeechRecognitionCore", "com.apple.speech"]
 
-    private static func read<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: inout T) -> Bool {
+    static func read<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: inout T) -> Bool {
         var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
         var size = UInt32(MemoryLayout<T>.size)
@@ -114,6 +114,15 @@ enum MicrophoneUse {
     }
     private var frames = 0
     private var generation = 0
+    private var monitor: Task<Void, Never>?
+    // Echo cancellation refused on this pair of devices (AirPods, or another app in a call): do not ask again.
+    private static var refused = Set<String>()
+    private var spoken: String?          // the reply being played now
+    private var resume: String?          // a reply cut by a device change, to say again on the new device
+    private var device = ""
+    private(set) var settling = false    // between a device change and the first real buffers
+    var onChange: (() -> Void)?
+    var onDevice: ((String) -> Void)?
     private var pending = 0
     private var fallback: AVAudioPlayer?
     private var task: Task<Void, Never>?
@@ -135,33 +144,77 @@ enum MicrophoneUse {
             catch { running = false; close(); throw error }
         }
         watchDefaults(true)
-        settle(echoCancellation ? [false, true, false] : [false], after: 0, checkCurrent: true)
+        device = Self.inputName()
+        settle(echoCancellation ? [false, false] : [false], after: 0, checkCurrent: true)
+        // Bluetooth can go silent with no notice at all. Do not wait for the app's slower watchdog.
+        monitor = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let self, self.running else { return }
+                if !self.settling && self.installed && Date().timeIntervalSince(self.lastFrame) > 1.5 {
+                    Trace.write("input stalled")
+                    self.deviceChanged(notice: false)
+                }
+            }
+        }
     }
+
+    private static func pair() -> String {
+        var ids = [AudioDeviceID]()
+        for selector in [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice] {
+            var id = AudioDeviceID(0)
+            _ = MicrophoneUse.read(AudioObjectID(kAudioObjectSystemObject), selector, &id)
+            ids.append(id)
+        }
+        return "\(ids[0])-\(ids[1])"
+    }
+    static func inputName() -> String {
+        var id = AudioDeviceID(0)
+        var name: Unmanaged<CFString>?
+        guard MicrophoneUse.read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, &id),
+              MicrophoneUse.read(id, kAudioObjectPropertyName, &name) else { return "" }
+        return name?.takeRetainedValue() as String? ?? ""
+    }
+    private var plan: [Bool] { Self.refused.contains(Self.pair()) ? [false, false, false] : [true, false, false, false] }
 
     // A started engine is not enough: trust a configuration only once real buffers arrive, else try the next.
     private func settle(_ attempts: [Bool], after delay: UInt64, checkCurrent: Bool) {
         restart?.cancel()
+        if !settling { settling = true; onChange?() }
         restart = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: delay)
             var opened = checkCurrent
             var queue = attempts
-            while true {
-                guard let self, !Task.isCancelled, self.running else { return }
+            var settled = false
+            while let self, !Task.isCancelled, self.running {
                 if opened {
                     for _ in 0..<15 where self.frames == 0 && !Task.isCancelled {
                         try? await Task.sleep(nanoseconds: 100_000_000)
                     }
                     guard !Task.isCancelled, self.running else { return }
-                    if self.frames > 0 { return }
+                    if self.frames > 0 { settled = true; break }
                     Trace.write("no buffers vp=\(self.echoCancellation)")
                 }
                 guard !queue.isEmpty else { break }
-                opened = (try? self.open(voiceProcessing: queue.removeFirst())) != nil
-                if !opened { try? await Task.sleep(nanoseconds: 600_000_000) }
+                let voiceProcessing = queue.removeFirst()
+                opened = (try? self.open(voiceProcessing: voiceProcessing)) != nil
+                // A refusal of echo cancellation is immediate and final for this device: go straight to plain input.
+                if !opened { try? await Task.sleep(nanoseconds: voiceProcessing ? 50_000_000 : 500_000_000) }
             }
-            guard let self, !Task.isCancelled, self.running else { return }
-            Trace.write("gave up")
-            self.onFailure?("Microfono non disponibile. Controlla l’ingresso audio.")
+            guard let self, !Task.isCancelled, self.running else { return }   // a newer change owns the state now
+            self.settling = false
+            if settled {
+                let name = Self.inputName()
+                if name != self.device { self.device = name; if !name.isEmpty { self.onDevice?(name) } }
+                self.onChange?()
+                // The answer that the switch cut off starts again on the new device.
+                if let text = self.resume { self.resume = nil; self.speak(text) }
+            } else {
+                self.resume = nil
+                self.onChange?()
+                Trace.write("gave up")
+                self.onFailure?("Microfono non disponibile. Controlla l’ingresso audio.")
+            }
         }
     }
 
@@ -185,6 +238,7 @@ enum MicrophoneUse {
 
     // A fresh engine each time: after a device change the old input node can keep a dead format.
     private func open(voiceProcessing: Bool) throws {
+        if playing, let spoken { resume = spoken }
         silence()
         close()
         let engine = AVAudioEngine(), player = AVAudioPlayerNode()
@@ -218,6 +272,7 @@ enum MicrophoneUse {
             engine.stop()
             let e = error as NSError
             Trace.write("open failed vp=\(voiceProcessing) \(e.domain) \(e.code)")
+            if voiceProcessing { Self.refused.insert(Self.pair()) }
             throw error
         }
         self.engine = engine
@@ -232,12 +287,12 @@ enum MicrophoneUse {
 
     // Connecting AirPods or another device stops the engine. Several notices arrive while Bluetooth
     // switches profile, so wait for them to settle and then reopen the microphone on the new device.
-    private func deviceChanged() {
+    private func deviceChanged(notice: Bool = true) {
         guard running else { return }
         let now = Date()
         // The engine and the system both announce one switch, more than once: count it as a single incident.
         if reopened.last.map({ now.timeIntervalSince($0) > 1 }) ?? true {
-            Trace.write("device changed")
+            if notice { Trace.write("device changed") }
             reopened = reopened.filter { now.timeIntervalSince($0) < 20 } + [now]
         }
         if reopened.count > 8 {
@@ -246,7 +301,7 @@ enum MicrophoneUse {
             onFailure?("Microfono non disponibile. Controlla l’ingresso audio.")
             return
         }
-        settle([true, false, true, false, false], after: 500_000_000, checkCurrent: false)
+        settle(plan, after: notice ? 350_000_000 : 0, checkCurrent: false)
     }
 
     enum AudioError: Error { case noInput, badResponse, noSound }
@@ -254,8 +309,12 @@ enum MicrophoneUse {
         running = false
         watchDefaults(false)
         generation += 1
+        monitor?.cancel()
+        monitor = nil
         restart?.cancel()
         restart = nil
+        settling = false
+        resume = nil
         silence()
         close()
     }
@@ -267,11 +326,13 @@ enum MicrophoneUse {
         fallback = nil
         if player.engine != nil { player.stop() }
         pending = 0
+        spoken = nil
         if playing { playing = false; onOutput?(false) }
     }
     func speak(_ text: String) {
         silence()
         let id = speakID
+        spoken = text
         playing = true
         onOutput?(true)
         task = Task { [weak self] in
@@ -289,6 +350,7 @@ enum MicrophoneUse {
                 }
             }
             if self.speakID == id {
+                self.spoken = nil
                 self.playing = false
                 self.onOutput?(false)
                 self.task = nil

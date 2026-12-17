@@ -18,6 +18,8 @@ scripts/release-mac.sh
 python3 scripts/version.py
 ```
 
+Run `scripts/signing-identity.sh` once per Mac before the first install. It creates a local code-signing identity in your login keychain so that macOS keeps Voce's microphone and automation permissions across updates. Without it every build is signed ad hoc and macOS asks again each time.
+
 The installer accepts only a clean main branch that matches GitHub. It builds and signs locally, saves the previous bundle as `Voce.app.rollback` under ~/Archivio and records the executable’s SHA-256 digest in the local Git directory. The version check flags a replaced executable even if the embedded commit is unchanged. Earlier installations have no receipt. A new local signature may trigger a macOS permission prompt. Quit and reopen Voce after installing. Restart an existing voice session to load changed MCP code. Team members run the update separately on their Macs.
 
 ## First conversation
@@ -28,7 +30,9 @@ The installer accepts only a clean main branch that matches GitHub. It builds an
 4. Use the switch in the capsule, the menu or **Control + Option + Space** to turn Voce and Mani on and off together. Off stops listening and speech at once, and the Mani bridge refuses every action on the Mac until you switch back on. No Claude session is disconnected. Closing the transcript leaves the switch unchanged. A fresh launch starts switched on.
 5. The bars follow the real microphone signal whenever it is open, fainter until speech is detected. The words Voce understood appear in the capsule while you speak. **Non ti sento** means buffers arrive but every sample is zero: check the input device.
 6. When another app captures the microphone, Voce assumes a call and pauses (**Pausa · in call**). It resumes when the call ends. Choose *Ascolta comunque* from the menu to listen during that call. macOS speech services are ignored. This needs macOS 14 or later.
-7. Connect or remove AirPods at any time: Voce follows the Mac's default microphone and speaker.
+7. Connect or remove AirPods at any time: Voce follows the Mac's default microphone and speaker in about a second, shows **Cambio audio…** and the new device name, and starts the interrupted answer again on the new device.
+8. An answer that arrives while someone is talking waits for the next pause instead of being dropped. Click the bars to silence Voce while it speaks.
+9. Voice is not tied to the session Voce opened. Say or type «voce» in any Claude Code session, including one already at work, and it moves there with the microphone still on. With a session already open Voce waits for that instead of opening another one; *Apri una sessione nuova di Claude* in the menu starts a fresh one.
 
 ## Recovery
 

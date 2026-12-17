@@ -14,6 +14,8 @@ import AVFoundation
     var triedRecovery = false
     var healthySince: Date?
     var caller = ""
+    var newSession = false
+    static let useSession = "Scrivi «voce» nella sessione di Claude. Dal menu: sessione nuova"
     // Mani obeys this file: while it exists the Mani bridge refuses every action (src/hands/mani_mcp.py).
     let handsOff = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cua-driver/mani.off")
     func hands(_ on: Bool) {
@@ -67,6 +69,7 @@ import AVFoundation
         capsule = Capsule()
         capsule.toggle = { [weak self] in self?.toggleMic() }
         capsule.expand = { [weak self] in self?.show() }
+        capsule.hush = { [weak self] in self?.conversation?.audio.silence() }
         shortcut = Shortcut { [weak self] in self?.toggleMic() }
         if UserDefaults.standard.bool(forKey: "hideCapsule") { show() }
         else { capsule.orderFrontRegardless() }
@@ -179,7 +182,7 @@ import AVFoundation
                     if name == "deaf" { Trace.write("no signal: every sample is zero") }
                     self.activity = name
                     self.render()
-                } else if name == "input" || name == "ready" {
+                } else if name == "input" || name == "ready" || name == "switch" {
                     self.capsule.update(self.label,activity:name,wantsMic:true,level:level)
                 }
             }
@@ -192,6 +195,7 @@ import AVFoundation
                 if who == "Tu" { self?.capsule.caption(text, final: true) }
             }
             c.onPartial = { [weak self] in self?.capsule.caption($0, final: false) }
+            c.onDevice = { [weak self] in self?.capsule.caption($0, final: true) }
             c.onError = { [weak self] message in
                 Trace.write("notice: " + message)
                 self?.history.line("Voce",message)
@@ -258,10 +262,13 @@ import AVFoundation
             let online = q?["in_attesa"] is Int && q?["attiva"] is Bool
             modelFailed = s?["errore"] as? Bool == true
             failures = online ? 0 : failures + 1
-            let changed = state.update(server: online, ears: s?["pronto"] as? Bool == true, pid: q?["claude"] as? Int)
+            let handover = q?["passaggio"] as? Bool == true
+            if handover && state.assistant != nil && (q?["claude"] as? Int) != state.assistant { Trace.write("voice moved to another session") }
+            let changed = state.update(server: online, ears: s?["pronto"] as? Bool == true, pid: q?["claude"] as? Int,
+                                       handover: handover)
             if changed { resetPage() }
             if online {
-                if waitingForLaunch { notice = nil; waitingForLaunch = false }
+                if waitingForLaunch || notice == Self.useSession { notice = nil; waitingForLaunch = false }
                 launchAfter = .distantPast
                 launchWhenOffline = false
                 state.pageReady = true
@@ -297,10 +304,33 @@ import AVFoundation
     @objc func startAssistant() {
         if state.reachable { show(); return }
         guard !waitingForLaunch else { return }
+        newSession = true
+        launchAfter = .distantPast
         requestMic(true)
+    }
+    // Claude Code sessions already open, whatever they are doing.
+    func sessionsOpen() -> Bool {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        task.arguments = ["-x", "claude"]
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        do { try task.run() } catch { return false }
+        task.waitUntilExit()
+        return task.terminationStatus == 0
     }
     func launch() {
         guard Date() >= launchAfter else { return }
+        // Voice can start inside a session that is already at work: do not open another one behind the user's back.
+        if !newSession && sessionsOpen() {
+            launchAfter = Date().addingTimeInterval(5)
+            launchWhenOffline = true
+            if notice != Self.useSession { Trace.write("waiting for voice in an open session") }
+            notice = Self.useSession
+            render()
+            return
+        }
+        newSession = false
         launchAttempt += 1
         let attempt = launchAttempt
         launchAfter = Date().addingTimeInterval(60)
@@ -345,13 +375,14 @@ import AVFoundation
         case "output": return "Claude parla"
         case "ready": return "In ascolto"
         case "deaf": return "Non ti sento"
+        case "switch": return "Cambio audio…"
         default: return "Avvio microfono…"
         }
     }
     private var previousStatus = ""
     func render() {
         // Only state transitions, no transcripts, identifiers, audio or credentials.
-        let status = "server=\(state.reachable) stt=\(state.earsReady) audio=\(activity) queue=\(stale) launch=\(waitingForLaunch) error=\(modelFailed || (notice != nil && !waitingForLaunch)) call=\(state.blocked)"
+        let status = "server=\(state.reachable) stt=\(state.earsReady) audio=\(activity) queue=\(stale) launch=\(waitingForLaunch) error=\(modelFailed || (notice != nil && notice != Self.useSession && !waitingForLaunch)) call=\(state.blocked)"
         if status != previousStatus {
             previousStatus = status
             let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/com.lemons.voce")
@@ -367,7 +398,7 @@ import AVFoundation
         micItem.state = state.wantsMic ? .on : .off
         anywayItem.isHidden = !(state.wantsMic && state.blocked)
         anywayItem.title = caller.isEmpty ? "Ascolta comunque" : "Ascolta comunque (microfono usato da \(caller))"
-        startup.title = state.reachable ? "Mostra Voce" : "Avvia assistente (Claude Code)"
+        startup.title = state.reachable ? "Mostra Voce" : "Apri una sessione nuova di Claude"
         startup.isEnabled = state.reachable || Date() >= launchAfter
         history.detail.stringValue = label
         history.action.title = micItem.title

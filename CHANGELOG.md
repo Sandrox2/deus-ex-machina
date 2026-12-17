@@ -1,7 +1,12 @@
 # Release notes
 
-## 0.4.1 · 17 December 2026
+## 0.5.0 · 17 December 2026
 
+- Keep macOS permissions across updates. `scripts/signing-identity.sh` creates a local code-signing identity once per Mac and builds use it. An ad-hoc signature made every update a new app, so macOS asked for the microphone again each time.
+- Switch audio devices in about a second. Going from the Mac speakers to AirPods took twenty-five seconds: Voce retried an echo cancellation the headset refuses and noticed a silent input only after four seconds. It now remembers the refusal, detects a stalled input in a second and a half, shows **Cambio audio…** with the new device name, and starts the interrupted answer again on the new device.
+- Do not lose answers. One that arrives while someone is talking waits for the next pause. Click the bars to silence Voce while it speaks.
+- Keep the microphone on when voice moves to another Claude session, and stop opening a new session when one is already open: Voce waits for «voce» there. *Apri una sessione nuova di Claude* in the menu starts a fresh one.
+- Name the cause of a problem on the capsule and report it once in the conversation instead of at every retry.
 - Start voice in any Claude session, including one already at work. `voce_apri` takes the voice over from the session that holds it instead of failing on the busy port, and `voce_chiudi` releases it. The session that loses it is told so and continues in chat. A session still running an earlier version cannot hand over: close it once.
 - Give Claude eyes. Every phrase now arrives with the scene on screen at that moment: frontmost app, window, Safari tab, focused element, selected text and visible windows, captured in about 0.15 seconds. Claude starts from it instead of looking first, and understands “this” and “here”. The new `voce_guarda` tool checks the screen before an outcome is reported, optionally with an image of the front window. Restart the voice session to load it.
 - Run short compound commands on the fast path. *“Porta Safari in primo piano e apri YouTube”* used to go to Claude and took about twenty seconds. The router now splits two or three short commands, decides them in parallel in about 0.4 seconds and runs them in order. If one part is uncertain nothing runs and Claude gets the whole phrase.
