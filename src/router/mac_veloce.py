@@ -536,6 +536,7 @@ def prova(frase, giro=""):
     t = time.monotonic()
     stato = "errore"
     inizio_gesto = None
+    completati = 0
     try:
         d, stato = _decidi_presto(frase, giro)
         passi = d.get("passi") or []
@@ -551,8 +552,11 @@ def prova(frase, giro=""):
                     # Primo passo fallito: decide Claude. Passi già fatti: non si rifanno, si avvisa.
                     esito = {"gestita": True, "avviso": "Comando fatto a metà."} if i else esito
                     break
-    except Exception as ex:  # rete, chiave, JSON, osascript: decide Claude
-        d, esito = {"errore": type(ex).__name__}, {"gestita": False}
+                completati += 1
+    except Exception as ex:
+        # Never offer the entire request to Claude after completing a step.
+        d = {"errore": type(ex).__name__}
+        esito = {"gestita": True, "avviso": "Comando fatto a metà."} if completati else {"gestita": False}
     fine = time.monotonic()
     metriche = {"via": d.get("da", d.get("errore", "modello")), "anticipo": stato,
                 "decisione_ms": round(((inizio_gesto or fine) - t) * 1000),

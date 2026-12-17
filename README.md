@@ -24,7 +24,7 @@ The first version had **2,148 lines of runtime code, two MCP servers, two skills
 
 | Component | What it does | Technology |
 |---|---|---|
-| 👂 [Ears](src/ears/) | Detects when you speak and transcribes your voice on your Mac | Silero VAD, Parakeet, MLX |
+| 👂 [Ears](src/ears/) | Detects when you speak and transcribes your voice on your Mac | Native audio detector or Silero in Safari, Parakeet, MLX |
 | 🗣️ [Voice](src/voice/) | Streams Claude’s answer and stops playback when you interrupt | ElevenLabs, optional Gemini TTS, macOS speech |
 | 🧠 [Router](src/router/) | Chooses how to handle each request and starts preparing a decision while you speak | Local rules, Jev, Claude Code |
 | 🙌 [Hands](src/hands/) | Inspects windows, clicks, types and uses native Mac commands | Cua Driver, AppleScript, macOS |

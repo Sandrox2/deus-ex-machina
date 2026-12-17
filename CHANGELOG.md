@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.3.1 · 17 December 2026
+
+- Recognize a new Terminal tab even when macOS gives it another window ID. Check that the selected terminal device is new and idle before starting Claude.
+- Honor an explicit microphone start after a session change. Preserve a pause during startup. Distinguish a failed tab launch from a slow Claude startup.
+- Report a failed Parakeet load. Calling `voce_apri` retries the model inside its existing service.
+- Avoid replaying an entire command when a later step raises an exception.
+- Keep the router and local rules fixed for the lifetime of the speech process. Use `python3 scripts/version.py --services` to check loaded code. Releases now check both skill links and MCP registrations before installing, and record a digest of the installed executable.
+
 ## 0.3.0 · 17 December 2026
 
 - Launch Claude in a verified new Terminal tab and start listening when services are ready.

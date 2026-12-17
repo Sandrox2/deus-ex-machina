@@ -20,21 +20,6 @@ import json, uuid, queue, re, subprocess, tempfile, threading, time, urllib.requ
 import config
 import note_live
 import mac_veloce
-import importlib, os
-
-_mtime = {}
-
-
-def ricarica():
-    """Le modifiche a note_live e mac_veloce valgono subito, senza riavviare le orecchie."""
-    for mod in (note_live, mac_veloce):
-        m = os.path.getmtime(mod.__file__)
-        if _mtime.setdefault(mod.__name__, m) != m:
-            try:
-                importlib.reload(mod)
-                _mtime[mod.__name__] = m
-            except Exception as ex:
-                print("ricarica fallita", mod.__name__, ex, flush=True)
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -43,11 +28,16 @@ import mlx.core as mx
 from parakeet_mlx import from_pretrained
 from parakeet_mlx.audio import get_logmel
 
+from revision import revision
+
+SOURCE_REVISION = revision("ears")
 PORTA = 8771
 MCP = "http://127.0.0.1:8770"
 config.DATI.mkdir(parents=True, exist_ok=True)
 REGISTRO = config.DATI / "voce_registro.jsonl"  # cartella data/, ignorata da git
 modello = None
+errore_caricamento = False
+blocco_avvio = threading.Lock()
 WHISPER = Path(config.CONFIG["whisper_modello"]).expanduser()  # seconda lettura facoltativa (whisper-cli)
 INCERTO = re.compile(r"\b(?:well|the|pretty|you|up is|screen|scream|counter|place of|please|file you|open|write|i'm|what|with|abre|essa|fácil|obrigado|você|gracias|por favor)\b|[ãõñ¿¡]", re.I)
 
@@ -116,14 +106,20 @@ class Gestore(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/stato":
-            self._json({"pronto": modello is not None, "note_live": True})
+            self._json({"pronto": modello is not None, "note_live": True,
+                        "errore": errore_caricamento, "revision": SOURCE_REVISION})
         else:
             self.send_error(404)
 
     def do_POST(self):
-        ricarica()
         if self.headers.get("Origin") not in (None, MCP):
             self.send_error(403)
+            return
+        if self.path == "/riprova":
+            if self.headers.get("Origin") is not None or self.headers.get("Host") != f"127.0.0.1:{PORTA}":
+                self.send_error(403)
+                return
+            self._json({"riavviato": riprova()})
             return
         if self.path == "/comando":
             # Frase già trascritta (detta mentre parlava Claude, eco già scartata dalla pagina): regole fisse, poi smistatore veloce.
@@ -189,9 +185,27 @@ class Gestore(BaseHTTPRequestHandler):
         pass
 
 
+def riprova():
+    """Only retry a failed load. A concurrent caller must not start another MLX worker."""
+    global errore_caricamento
+    with blocco_avvio:
+        if not errore_caricamento or modello is not None:
+            return False
+        errore_caricamento = False
+        threading.Thread(target=lavoratore, daemon=True).start()
+        return True
+
+
 def lavoratore():
     """Unico thread MLX: carica Parakeet, poi trascrive le frasi in fila."""
-    carica()
+    global errore_caricamento
+    try:
+        carica()
+    except Exception as ex:
+        registra("stt_caricamento_ko", type(ex).__name__)
+        with blocco_avvio:
+            errore_caricamento = True
+        return
     while True:
         audio, fatto, esito = lavori.get()
         try:

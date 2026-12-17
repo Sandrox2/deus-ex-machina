@@ -1,12 +1,24 @@
 """Report provenance without printing keys, private mappings or conversations."""
+import argparse
+import hashlib
 import json
 from pathlib import Path
 import plistlib
 import subprocess
 import sys
+import urllib.request
+from setup import servers
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--services", action="store_true", help="Also compare running services on localhost")
+args = parser.parse_args()
 
 home = Path.home()
 root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root / "src"))
+from revision import revision
+
+
 def git(*args):
     return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
 
@@ -20,16 +32,38 @@ print("Repository:", root)
 print("Local:",head[:12], "Last fetched main:",remote[:12], "Installed:",sha[:12])
 settings = home / ".claude.json"
 mcps = json.loads(settings.read_text()).get("mcpServers", {}) if settings.exists() else {}
+receipt = root / git("rev-parse", "--git-path", "voce-release.sha256")
+binary = app / "Contents/MacOS/Voce"
+if not receipt.is_file():
+    print("No local release receipt. Install via scripts/release-mac.sh from 0.3.1 or later.")
 checks = {
     "main checkout": git("branch", "--show-current") == "main",
     "clean checkout": not git("status","--porcelain"),
     "app revision": head == remote == sha,
     "app signature": info.is_file() and subprocess.run(["codesign","--verify","--strict",str(app)],capture_output=True).returncode == 0,
-    "voce MCP": str(root / "src/voice/voce_mcp.py") in mcps.get("voce",{}).get("args",[]),
-    "mani MCP": mcps.get("mani",{}).get("command") == str(root / "src/hands/cua-mani"),
+    "installed binary matches release": receipt.is_file() and binary.is_file()
+        and hashlib.sha256(binary.read_bytes()).hexdigest() == receipt.read_text().strip(),
 }
-for name in ("mani", "voce"):
+for name, command in servers().items():
+    entry = mcps.get(name, {})
+    checks[name+" MCP"] = [entry.get("command"), *entry.get("args", [])] == command
     checks[name+" skill"] = (home / ".claude/skills" / name).resolve() == root / "skills" / name
+if args.services:
+    # Never follow a redirect from a local status port.
+    class LocalOnly(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), LocalOnly)
+    for service, path in (("voice", "8770/coda"), ("ears", "8771/stato")):
+        try:
+            with opener.open("http://127.0.0.1:" + path, timeout=2) as response:
+                data = json.loads(response.read(8192))
+            checks[service+" running code"] = isinstance(data, dict) and data.get("revision") == revision(service)
+            if service == "ears":
+                checks["Parakeet ready"] = isinstance(data, dict) and data.get("pronto") is True
+        except (OSError, ValueError):
+            checks[service+" reachable"] = False
 for key, ok in checks.items():
     print("OK" if ok else "MISMATCH",key)
 sys.exit(0 if all(checks.values()) else 1)
