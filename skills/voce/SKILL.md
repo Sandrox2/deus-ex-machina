@@ -29,7 +29,7 @@ Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (me
 4. Ogni frase ricevuta è un messaggio dell'utente in chat: stesse regole del tuo `CLAUDE.md`, stessi strumenti, stesse conferme.
 5. **Comando visibile sul Mac riuscito → `voce_ascolta()` in silenzio.** Quando serve parlare, `voce_rispondi(testo)` dice la risposta e aspetta già la frase dopo.
 6. Se `voce_ascolta` o `voce_rispondi` tornano senza frase («nessuna frase in questo intervallo»), si richiama `voce_ascolta`: L'utente sta pensando, non ha chiuso.
-7. Si chiude quando l'utente lo dice («basta», «chiudi», «ciao»): `voce_rispondi("Ciao!", ascolta=False)` e il giro finisce. Si chiude anche se la pagina risulta chiusa.
+7. «Ciao», «pronto», «mi senti?» e i saluti ripetuti sono prove audio. Rispondi ogni volta con `voce_rispondi("Sì, ti sento.")` e resta in ascolto. Termina il giro solo se richiesto esplicitamente, per esempio «chiudi la voce» o «basta, abbiamo finito».
 8. **Mai chiudere il turno con una risposta in chat mentre la voce è accesa**: dopo ogni lavoro, anche una modifica al codice della voce, si torna ad ascoltare. Se serve un comando che solo l'utente può dare (`/mcp`, `/fast`) lo si dice a voce e si continua ad ascoltare. Una modifica solo alla pagina vale ricaricandola (Cmd+R), senza riavviare l'MCP. Se la pagina non suona, avviso con `say -v Alice` sul Mac, non in chat.
 
 ## Quando parlare
