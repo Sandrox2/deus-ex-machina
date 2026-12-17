@@ -284,14 +284,14 @@ on run argv
                 set i to i + passo
                 if i > n then set i to 1
                 if i < 1 then set i to n
-                if URL of tab i of w does not start with "http://127.0.0.1:8770/" then exit repeat
+                if URL of tab i of w does not start with "http://127.0.0.1:18770/" then exit repeat
             end repeat
             set current tab of w to tab i of w
         else if azione is "vai" then
             set trovata to missing value
             repeat with t in tabs of w
                 set u to URL of t
-                if u is not missing value and u does not start with "http://127.0.0.1:8770/" then
+                if u is not missing value and u does not start with "http://127.0.0.1:18770/" then
                     ignoring case
                         if (u contains parola) or ((name of t) contains parola) then set trovata to t
                     end ignoring
@@ -301,7 +301,7 @@ on run argv
             set current tab of w to trovata
         else
             set t to current tab of w
-            if URL of t starts with "http://127.0.0.1:8770/" then return "voce"
+            if URL of t starts with "http://127.0.0.1:18770/" then return "voce"
             if azione is "indietro" then
                 tell t to do JavaScript "history.back()"
             else if azione is "avanti" then

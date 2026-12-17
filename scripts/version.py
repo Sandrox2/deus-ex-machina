@@ -67,7 +67,7 @@ if args.services:
             return None
 
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), LocalOnly)
-    for service, path in (("voice", "8770/coda"), ("ears", "8771/stato")):
+    for service, path in (("voice", "18770/coda"), ("ears", "8771/stato")):
         try:
             with opener.open("http://127.0.0.1:" + path, timeout=2) as response:
                 data = json.loads(response.read(8192))

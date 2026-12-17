@@ -93,7 +93,7 @@ def scorri_safari(wid=None, direzione="down", quanti=10):
             if application "Safari" is not running then return 0
             tell application "Safari"
                 if not frontmost or (count of windows) is 0 then return 0
-                if URL of current tab of front window starts with "http://127.0.0.1:8770/" then return 0
+                if URL of current tab of front window starts with "http://127.0.0.1:18770/" then return 0
                 return id of front window
             end tell'''], timeout=2, text=True))
         if not primo or (wid and primo != wid):
@@ -182,7 +182,7 @@ on run argv
         else
             set u0 to URL of current tab of w
             if u0 is not missing value and ((u0 contains parola) or ((name of current tab of w) contains parola)) then
-                if u0 starts with "http://127.0.0.1:8770/" then return "voce"
+                if u0 starts with "http://127.0.0.1:18770/" then return "voce"
                 close current tab of w
                 return "1"
             end if
@@ -194,7 +194,7 @@ on run argv
             if (count of trovate) is 0 then return "0"
             set t to item -1 of trovate
         end if
-        if URL of t starts with "http://127.0.0.1:8770/" then return "voce"
+        if URL of t starts with "http://127.0.0.1:18770/" then return "voce"
         close t
         return "1"
     end tell
@@ -264,7 +264,7 @@ def apri_app(bundle):
             tell application "Safari"
                 if (count of windows) is 0 then
                     make new document
-                else if URL of current tab of front window starts with "http://127.0.0.1:8770/" then
+                else if URL of current tab of front window starts with "http://127.0.0.1:18770/" then
                     -- mai una finestra nuova: si passa a un'altra scheda della finestra principale
                     set w to front window
                     if (count of tabs of w) > 1 then

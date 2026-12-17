@@ -12,7 +12,7 @@ class Launcher(unittest.TestCase):
     def setUp(self):
         path = Path(__file__).resolve().parents[1] / "src/voice/voce_mcp.py"
         fn = next(n for n in ast.parse(path.read_text()).body if getattr(n, "name", "") == "apri_interfaccia")
-        ns = {"PORTA":8770, "subprocess":subprocess, "Path":Path}
+        ns = {"PORTA":18770, "subprocess":subprocess, "Path":Path}
         exec(compile(ast.Module(body=[fn], type_ignores=[]), str(path), "exec"), ns)
         self.open = ns["apri_interfaccia"]
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))

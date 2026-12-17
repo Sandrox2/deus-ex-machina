@@ -4,9 +4,9 @@
 # ///
 """Orecchie locali della voce: Parakeet TDT 0.6b v3 (MLX) sul Mac, al posto di Gemini.
 
-La pagina della voce (http://127.0.0.1:8770) riconosce da sola quando l'utente smette di parlare (VAD Silero nel browser)
+La pagina della voce (http://127.0.0.1:18770) riconosce da sola quando l'utente smette di parlare (VAD Silero nel browser)
 e manda qui l'audio della frase: float32 mono 16 kHz, grezzo. Qui si trascrive (circa 0,1 s) e la frase va
-all'MCP «voce» (POST 127.0.0.1:8770/richiesta), che la passa a Claude con voce_ascolta. Niente passa da Google.
+all'MCP «voce» (POST 127.0.0.1:18770/richiesta), che la passa a Claude con voce_ascolta. Niente passa da Google.
 Avvio: uv run --script voce_stt.py (porta 8771, solo su questo Mac). Lo avvia voce_apri se non è già acceso.
 """
 # I capitoli stanno in cartelle separate: tutti i moduli si importano per nome (import note_live, import config...).
@@ -33,7 +33,7 @@ from revision import revision
 
 SOURCE_REVISION = revision("ears")
 PORTA = 8771
-MCP = "http://127.0.0.1:8770"
+MCP = "http://127.0.0.1:18770"
 config.DATI.mkdir(parents=True, exist_ok=True)
 REGISTRO = config.DATI / "voce_registro.jsonl"  # cartella data/, ignorata da git
 modello = None
@@ -157,7 +157,7 @@ def trascrivi(audio: np.ndarray) -> str:
 
 class Gestore(BaseHTTPRequestHandler):
     def _cors(self):
-        self.send_header("Access-Control-Allow-Origin", "http://127.0.0.1:8770")
+        self.send_header("Access-Control-Allow-Origin", "http://127.0.0.1:18770")
         self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
 

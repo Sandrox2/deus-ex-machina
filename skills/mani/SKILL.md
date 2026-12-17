@@ -33,7 +33,7 @@ Il demone limitato parte con `cua-mani` su `~/.cua-driver/mani.sock`, durata mas
 ### Finestre e microfono
 
 1. Per aprire usa il `bundle_id` del manifest. `launch_app` avvia in background. Per mostrare un'app usa `bring_to_front` e verifica il risultato. Una finestra elencata o un tasto inviato in foreground non dimostrano che l'app sia rimasta davanti.
-2. La scheda Safari su `http://127.0.0.1:8770/` è il microfono. Non navigarci, chiuderla, ricaricarla, né usare Cmd+L o Cmd+W lì. Per un pannello esistente cerca prima le schede di Safari per dominio, anche nelle finestre che mostrano un'altra scheda. Se è univoca, selezionala e porta davanti la sua finestra. Per una destinazione nuova crea prima una scheda dedicata. Verifica la nuova destinazione prima di digitare. Mai riusare l'id della finestra di partenza dopo Cmd+N.
+2. La scheda Safari su `http://127.0.0.1:18770/` è il microfono. Non navigarci, chiuderla, ricaricarla, né usare Cmd+L o Cmd+W lì. Per un pannello esistente cerca prima le schede di Safari per dominio, anche nelle finestre che mostrano un'altra scheda. Se è univoca, selezionala e porta davanti la sua finestra. Per una destinazione nuova crea prima una scheda dedicata. Verifica la nuova destinazione prima di digitare. Mai riusare l'id della finestra di partenza dopo Cmd+N.
 3. Se c'è un errore, una pagina che non carica o un cambio finestra, controlla subito le frasi in coda prima di ritentare. Non continuare a cliccare per decine di secondi. `delay_ms` è tra passi, massimo 2000. Per `wait_for` usa il campo del passo, mai un tool di nome wait_for. Se una finestra sparisce dopo la chiusura, ricontrolla per app invece di inviare di nuovo Cmd+Q allo stesso pid.
 
 ## Prova riuscita con TextEdit

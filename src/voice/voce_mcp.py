@@ -6,7 +6,7 @@
 
 Dopo un comando visibile sul Mac si torna direttamente a voce_ascolta.
 Registrazione: claude mcp add voce -s user -- uv run --script <percorso di questo file>
-Pagina su http://127.0.0.1:8770, solo su questo Mac. Le chiavi restano qui (variabili d'ambiente o file
+Pagina su http://127.0.0.1:18770, solo su questo Mac. Le chiavi restano qui (variabili d'ambiente o file
 indicato da VOCE_ENV_FILE); al browser va un token per una conversazione.
 """
 import asyncio, collections, errno, json, os, queue, re, select, shutil, socket, subprocess, sys, threading, time
@@ -102,7 +102,7 @@ from mcp.server.fastmcp import FastMCP, Image
 
 CARTELLA = Path(__file__).parent  # capitolo «voce»: qui sta la pagina HTML
 ORECCHIE = CARTELLA.parent / "ears"  # chapter «ears»: voce_stt.py
-PORTA = 8770
+PORTA = 18770  # non 8770: è la porta DPAP di Apple, e sharingd (AirDrop, Condivisione) la occupa quando vuole
 MODELLO = "gemini-live-1"  # accetta testo a metà conversazione: serve per dire le risposte di Claude
 
 
@@ -409,7 +409,8 @@ def avvia_pagina():
                 passaggio = True
             time.sleep(0.1)
     else:
-        raise RuntimeError("La porta della voce non si libera: un'altra sessione la tiene ancora.")
+        raise RuntimeError(f"La porta {PORTA} della voce non si libera: la tiene un'altra sessione o un altro programma "
+                           f"(lsof -nP -iTCP:{PORTA} -sTCP:LISTEN dice chi).")
     server = nuovo
     threading.Thread(target=nuovo.serve_forever, daemon=True).start()
     ceduta.clear()

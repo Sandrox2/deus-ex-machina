@@ -50,7 +50,7 @@ class Eyes(unittest.TestCase):
 
     def test_partial_and_empty(self):
         self.assertEqual(occhi.descrivi({}), "")
-        self.assertEqual(occhi._indirizzo("http://127.0.0.1:8770/"), "")   # the microphone page is not a place
+        self.assertEqual(occhi._indirizzo("http://127.0.0.1:18770/"), "")   # the microphone page is not a place
         self.assertEqual(occhi._indirizzo("file:///Users/x/secret.txt"), "")
         with patch.object(occhi.subprocess, "run", side_effect=OSError("no permission")):
             self.assertEqual(occhi.scena(), {})

@@ -6,7 +6,7 @@ if ! command -v claude >/dev/null; then
     echo "Claude Code non trovato. Controlla l'installazione di claude."
     exit 1
 fi
-if /usr/bin/curl --noproxy '*' -sf --max-time 2 http://127.0.0.1:8770/coda >/dev/null; then
+if /usr/bin/curl --noproxy '*' -sf --max-time 2 http://127.0.0.1:18770/coda >/dev/null; then
     echo "Voce ha già una sessione attiva."
     exit 0
 fi
