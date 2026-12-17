@@ -1,14 +1,14 @@
 ---
 name: mani
 version: 1.2.0
-description: Usare le app del Mac dell'utente con l'MCP «mani» (Cua Driver 0.73.7, demone bounded). Claude guarda le finestre e clicca, scrive, apre app e menu; il cervello è Claude. Usare quando l'utente chiede di fare qualcosa in un'app del Mac («apri Note e scrivi…», «metti la musica», «cambia questa impostazione», «guarda cosa c'è nel Finder», «aprimi il file»), anche a voce dall'MCP «voce». NON per cercare posta o scrivere bozze (findmail, bozze), calendario (gcal.py), siti web (jev-browser), WhatsApp e Telegram (mai).
+description: Usare le app del Mac dell'utente con l'MCP «mani» (Cua Driver 0.73.7, demone bounded). Claude guarda le finestre e clicca, scrive, apre app e menu; il cervello è Claude. Usare quando l'utente chiede di fare qualcosa in un'app del Mac («apri Note e scrivi…», «metti la musica», «cambia questa impostazione», «guarda cosa c'è nel Finder», «aprimi il file»), anche a voce dall'MCP «voce». NON per cercare posta o scrivere bozze, calendario, siti web, WhatsApp e Telegram (mai).
 ---
 
 # Mani: Claude usa le app del Mac
 
 ## Prima la strada diretta
 
-Se c'è uno strumento diretto si usa quello, non i clic: posta e calendario con i propri script o connettori, file con i comandi del terminale, siti web con jev-browser, documenti Drive con il proprio strumento. Le mani servono per le app senza strada diretta (Note, Impostazioni, Finder visto a schermo, Musica e Spotify, Anteprima, Pages, Numbers, Keynote, Promemoria, Calcolatrice, Safari quando serve la pagina vera).
+Se c'è uno strumento diretto si usa quello, non i clic: posta e calendario con i propri script o connettori, file con i comandi del terminale, siti web con il browser disponibile, documenti Drive con il proprio strumento. Le mani servono per le app senza strada diretta (Note, Impostazioni, Finder visto a schermo, Musica e Spotify, Anteprima, Pages, Numbers, Keynote, Promemoria, Calcolatrice, Safari quando serve la pagina vera).
 
 ## Comandi a voce
 
@@ -46,18 +46,18 @@ In modalità voce segui «Se l'utente chiede di usare il Mac» nella skill `voce
 
 ## Notion (app sul Mac, `notion.id`)
 
-Nel manifest, **sola lettura** (scrivere su Notion resta con l'ok dell'utente). È Electron: l'albero si legge bene (barra laterale, risultati, pagine), ma **il clic AX sui risultati della ricerca e sui link non apre niente**. Strada veloce, provata:
+Se abilitata nel manifest, usa l'app in **sola lettura** (scrivere su Notion resta con l'ok dell'utente). È Electron: l'albero si legge bene (barra laterale, risultati, pagine), ma **il clic AX sui risultati della ricerca e sui link non apre niente**. Strada veloce, provata:
 1. **Aprire una pagina nota (la via più veloce, istantanea):** `open "notion://www.notion.so/<id>"` dal terminale. Gli id delle pagine principali sono in `notion_pagine` di `config/config.json` (letto da `src/router/mac_veloce.py`); un id nuovo si trova con l'API Notion (ricerca per titolo, se la pagina è condivisa con il bot) oppure aprendo la pagina e premendo `cmd+l` (Copia link) e leggendo gli appunti, rimettendo dopo quelli di prima. Doppia strada: l'MCP Notion per trovare e leggere, l'app per mostrare.
 2. **Cercare e aprire:** `run_steps` con `hotkey cmd+k`, poi `type_text` con il titolo (i titoli sono spesso in inglese), attesa di circa 1 s per i risultati, poi `press_key return`: apre il primo risultato. Circa 2-3 s in tutto. Verifica dal titolo della finestra («Investors Pipeline | Show All | …»).
 3. **Indietro / avanti:** `cmd+[` e `cmd+]`.
-4. **Leggere una pagina o un database:** `get_window_state` senza immagine: il contenuto della pagina sta in un `AXTextArea` grande; le righe di un database si vedono meglio nello screenshot. Per dati da riportare o analizzare usare l'MCP Notion (`mcp__notion__*`), più affidabile del video.
+4. **Leggere una pagina o un database:** `get_window_state` senza immagine: il contenuto della pagina sta in un `AXTextArea` grande; le righe di un database si vedono meglio nello screenshot. Per dati da riportare o analizzare preferisci l'MCP Notion se disponibile.
 5. **Clic su un elemento che non si apre con AX:** clic a coordinate `x,y` locali della finestra (con `delivery_mode="foreground"`), presi dallo screenshot moltiplicati per il rapporto tra larghezza della finestra e dell'immagine.
-6. A voce i comandi «apri su Notion X», «torna indietro su Notion» li fa da sola la pagina della voce (smistatore veloce), senza passare da Claude.
+6. «Apri su Notion X» è diretto per un titolo configurato e univoco. Se la richiesta arriva a Claude verifica prima la pagina attiva.
 
 ## Limiti (dal manifest `~/.cua-driver/manifest-mani.yaml`)
 
-1. Sono ammesse Notion (`notion.id`, sola lettura), Finder, Note, Impostazioni di Sistema, Anteprima, TextEdit, Calendario, Safari, Promemoria, Musica, Spotify, Calcolatrice, Numbers, Pages, Keynote, Terminale (`com.apple.Terminal`, autorizzato dall'utente il 17/12), Spark (`com.readdle.SparkDesktop.appstore`) e Messaggi (`com.apple.MobileSMS`), questi due. Un'app nuova si aggiunge al manifest solo con l'ok dell'utente.
-2. Restano esclusi WhatsApp, Telegram e Chrome (è di jev-browser). Spark e Messaggi ammessi: si guarda e si naviga liberamente, ma inviare una mail o un messaggio solo con l'ok esplicito dell'utente (le mail restano bozze).
+1. Sono ammesse Notion (`notion.id`, sola lettura), Finder, Note, Impostazioni di Sistema, Anteprima, TextEdit, Calendario, Safari, Promemoria, Musica, Spotify, Calcolatrice, Numbers, Pages, Keynote, Terminale (`com.apple.Terminal`), Spark (`com.readdle.SparkDesktop.appstore`) e Messaggi (`com.apple.MobileSMS`). Un'app nuova si aggiunge al manifest solo con l'ok dell'utente.
+2. Restano esclusi WhatsApp, Telegram e Chrome. Spark e Messaggi ammessi: si guarda e si naviga liberamente, ma inviare una mail o un messaggio solo con l'ok esplicito dell'utente (le mail restano bozze).
 3. Strumenti tolti: chiusura forzata di app, script, appunti, strumenti del browser, estensioni, configurazione, aggiornamenti.
 4. Mai: `cua-driver connect`, `skills install`, `update --apply`, `mcp --direct`, `--dangerously-bypass-approvals`. Si aggiorna solo a mano (hash, firma Developer ID Cua AI YCK386LBJ7, notarizzazione).
 

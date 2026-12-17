@@ -418,57 +418,131 @@ def esegui(d):
     return {"gestita": False}
 
 
+# Un parziale può solo preparare una scelta. Solo la frase finale autorizza il gesto.
 _anticipi = {}
 _lock = threading.Lock()
+_posti = threading.BoundedSemaphore(4)
+ATTESA_JEV = 0.60
+DURATA_ANTICIPO = 4.0
 
 
 def _norma(testo):
     return " ".join(re.sub(r"[^\w\s]", " ", testo.casefold()).split())
 
 
-def anticipa(testo):
-    """Sul testo parziale (l'utente sta ancora parlando): Gemini decide in un thread, nessuna azione.
-    A fine frase, se il testo finale è uguale, la decisione è già pronta."""
-    chiave_t = _norma(testo)
-    if len(chiave_t.split()) < 2:
-        return
-    with _lock:
-        if chiave_t in _anticipi:
-            return
-        for k in [k for k, (t0, _) in _anticipi.items() if time.time() - t0 > 30]:
-            del _anticipi[k]
-        evento, risultato = threading.Event(), {}
-        _anticipi[chiave_t] = (time.time(), (evento, risultato))
+def percorso(testo):
+    """Classificazione locale conservativa, senza leggere lo schermo o inviare testo."""
+    frase = _norma(testo)
+    if not frase or re.search(r"\b(non|no|annulla|aspetta|fermati|stop|basta|lascia stare)\b", frase):
+        return "claude"
+    if re.match(r"^(?:(?:ok|sì|si|allora|ma|e|quindi|ora|adesso) )*"
+                r"(?:come|chi|che|cosa|perché|perche|quando|quanto|dove|quale|quali|cos è|"
+                r"dimmi|raccontami|spiega\w*|analizza|confronta|verifica|scrivi\w*|leggi\w*|"
+                r"riassumi\w*|controlla\w*|prepara\w*|grazie|ciao|perfetto|bene|ok|sì|si)\b", frase):
+        # Un saluto o una conferma possono anche precedere un vero comando.
+        if not re.match(r"^(?:(?:ok|sì|si|allora|perfetto|bene|grazie|ciao) )+"
+                        r"(?:apri\w*|chiudi\w*|vai|portami|scorri|scrolla|mostrami|alza|abbassa)\b", frase):
+            return "claude"
+    if SOLO_JEV and (len(frase.split()) > 7 or re.search(r"\b(?:e poi|e dimmi|e scrivi|e confronta)\b", frase)):
+        return "claude"
+    return "modello"
 
+
+def regola(testo):
+    """Solo riferimenti espliciti, nessuna app dedotta dal contesto."""
+    frase = _norma(nl.CORTESE.sub("", testo))
+    scheda = re.fullmatch(r"(?:(?:vai alla|passa alla|apri la) )?(?:scheda (successiva|prossima|precedente)|"
+                          r"(successiva|prossima|precedente) scheda)(?: (?:su|di) safari)?", frase)
+    if scheda:
+        verso = "precedente" if "precedente" in scheda.groups() else "prossima"
+        return {"azione": "scheda_" + verso}
+    pagina = re.fullmatch(r"(?:apri|mostrami|portami su) (?:su )?notion (.+)", frase)
+    if pagina:
+        titoli = [k for k in NOTION_PAGINE if _norma(k) == pagina[1]]
+        if len(titoli) == 1:
+            return {"azione": "notion_apri", "pagina": titoli[0]}
+    return None
+
+
+def _avvia(testo):
+    evento, risultato = threading.Event(), {}
+    posti = _posti
+    if not posti.acquire(blocking=False):
+        raise TimeoutError("router occupato")
     def lavora():
         try:
             risultato["d"] = decidi(testo)
         except Exception as ex:
             risultato["errore"] = ex
-        evento.set()
-    threading.Thread(target=lavora, daemon=True).start()
-
-
-def _decidi_presto(frase):
-    with _lock:
-        voce = _anticipi.get(_norma(frase))
-    if voce:
-        evento, risultato = voce[1]
-        if evento.wait(2.5) and "d" in risultato:
-            return risultato["d"], True
-    return decidi(frase), False
-
-
-def prova(frase):
-    """Per voce_stt: {'gestita': bool, ...}. Ogni errore o lentezza → la frase va a Claude."""
-    t = time.time()
+        finally:
+            posti.release()
+            evento.set()
     try:
-        d, anticipata = _decidi_presto(frase)
-        d = {**d, "anticipata": anticipata}
+        threading.Thread(target=lavora, daemon=True).start()
+    except RuntimeError:
+        posti.release()
+        raise
+    return evento, risultato
+
+
+def scarta(giro):
+    with _lock:
+        for k in list(_anticipi):
+            if k[0] == giro:
+                del _anticipi[k]
+
+
+def anticipa(testo, giro=""):
+    """Avvia al massimo quattro richieste contemporanee. Non esegue azioni."""
+    semplice = nl.CORTESE.sub("", testo.strip())
+    if (len(_norma(testo).split()) < 2 or percorso(testo) == "claude" or regola(testo)
+            or any(r.fullmatch(semplice) for r in (nl.APP, nl.SCROLL, nl.VAI_SITO, nl.VOLUME,
+                                                    nl.MUSICA, nl.VAI_SCHEDA, nl.CHIUDI_SCHEDA))):
+        return
+    chiave = (giro, _norma(testo))
+    with _lock:
+        ora = time.monotonic()
+        for k, (t0, _) in list(_anticipi.items()):
+            if ora - t0 > DURATA_ANTICIPO:
+                del _anticipi[k]
+        if chiave not in _anticipi:
+            try:
+                _anticipi[chiave] = (ora, _avvia(testo))
+            except (TimeoutError, RuntimeError):
+                pass
+
+
+def _decidi_presto(frase, giro):
+    with _lock:
+        voce = _anticipi.pop((giro, _norma(frase)), None)
+    scarta(giro)
+    if percorso(frase) == "claude":
+        return {"passi": [], "da": "diretto"}, "saltata"
+    passo = regola(frase)
+    if passo:
+        return {"passi": [passo], "da": "regola"}, "locale"
+    valida = voce is not None and time.monotonic() - voce[0] <= DURATA_ANTICIPO
+    evento, risultato = voce[1] if valida else _avvia(frase)
+    stato = ("pronta" if evento.is_set() else "in_corso") if valida else "assente"
+    if not evento.wait(ATTESA_JEV if SOLO_JEV else 2.5):
+        raise TimeoutError("router")
+    if "errore" in risultato:
+        raise risultato["errore"]
+    return risultato["d"], stato
+
+
+def prova(frase, giro=""):
+    """Un timeout consegna la frase a Claude. Il thread tardivo non può agire."""
+    t = time.monotonic()
+    stato = "errore"
+    inizio_gesto = None
+    try:
+        d, stato = _decidi_presto(frase, giro)
         passi = d.get("passi") or []
         if not passi or any(p.get("azione") == "nessuna" for p in passi):
             esito = {"gestita": False}
         else:
+            inizio_gesto = time.monotonic()
             for i, p in enumerate(passi):
                 if i:
                     time.sleep(0.7)  # la pagina appena aperta deve esserci prima del passo dopo
@@ -479,7 +553,11 @@ def prova(frase):
                     break
     except Exception as ex:  # rete, chiave, JSON, osascript: decide Claude
         d, esito = {"errore": type(ex).__name__}, {"gestita": False}
-    esito["veloce"] = f"{time.time() - t:.2f}s {json.dumps(d, ensure_ascii=False)}"
+    fine = time.monotonic()
+    metriche = {"via": d.get("da", d.get("errore", "modello")), "anticipo": stato,
+                "decisione_ms": round(((inizio_gesto or fine) - t) * 1000),
+                "gesto_ms": round((fine - (inizio_gesto or fine)) * 1000)}
+    esito["veloce"] = f"{fine - t:.2f}s {json.dumps(metriche)}"
     return esito
 
 

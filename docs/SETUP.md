@@ -1,0 +1,80 @@
+# Set up Deus ex Machina
+
+Use one installation per person on an Apple Silicon Mac. The microphone page and the speech service share two local ports, so use one active voice session at a time.
+
+## 1. Check prerequisites
+
+- Install [Claude Code](https://claude.com/claude-code) and sign in. Check that `claude --version` works.
+- Install [uv](https://docs.astral.sh/uv/) and Python 3.11 or later. Run `uv --version` and `python3 --version`.
+- Install Cua Driver in `/Applications/CuaDriver.app`. The development Mac uses 0.73.7. Review its Accessibility and Screen Recording permissions in macOS System Settings.
+- Use Safari for the microphone. The first run downloads Python dependencies and the Parakeet model. The microphone page loads pinned VAD and ONNX libraries from jsDelivr.
+- For the default experience, use your own TypeSafe key for Jev and ElevenLabs key for speech. Without Jev, unrecognized commands fall back to Claude. The Mac can speak when cloud voices are unavailable. Gemini is optional.
+
+## 2. Create and review local settings
+
+From the repository root, run `python3 scripts/setup.py --prepare`. The script creates missing files and preserves existing ones.
+
+| File | What to set |
+|---|---|
+| `~/.config/deus-ex-machina/.env` | `TYPESAFE_API_KEY`, `ELEVENLABS_API_KEY`, optional `GEMINI_LIVE_API_KEY` |
+| `config/config.json` | Your name, voice ID, sites, Notion page IDs and aliases |
+| `~/.cua-driver/manifest-mani.yaml` | Apps and tools Cua Driver may operate |
+
+The environment takes precedence over key files. Use `VOCE_ENV_FILE`, `VOCE_CONFIG` or `VOCE_DATA` to change the defaults. The process starting Claude Code must inherit any overrides.
+
+To enable the pipeline example, add the following fields to your local JSON object. Replace the placeholder with your own 32-character page ID. The Notion app must be installed and signed into an account that can open the page.
+
+```json
+{
+  "nome_utente": "Alex",
+  "notion_pagine": {"Sales pipeline": "REPLACE_WITH_YOUR_NOTION_PAGE_ID"},
+  "sinonimi_pagine": {"Sales pipeline": "pipeline commerciale, pipeline vendite"}
+}
+```
+
+*“Apri su Notion Sales pipeline”* matches the configured title. *“Portami sulla pipeline commerciale”* gives Jev an alias to match. Access to email, Notion data and calendars for analytical tasks depends on your own Claude Code connectors.
+
+## 3. Register the servers and skills
+
+```bash
+python3 scripts/setup.py --check
+python3 scripts/setup.py --install
+```
+
+The check reports missing prerequisites and existing user registrations or skills that conflict. The installer uses `claude mcp add` with user scope. It copies the two skills into `~/.claude/skills` and writes the actual checkout path into the voice hooks. Keep the checkout in place. If you already have different tools called `mani` or `voce`, review the reported paths before migrating them.
+
+The equivalent MCP registrations are shown here for reference. The installer also handles the skills.
+
+```bash
+claude mcp add voce -s user -- "$(command -v uv)" run --script "$PWD/src/voice/voce_mcp.py"
+claude mcp add mani -s user -- "$PWD/src/hands/cua-mani" mcp
+```
+
+## 4. Verify the installation
+
+Start Claude Code again and check both servers in `/mcp`. Once Mani is running, use another terminal in the checkout to list the available tools.
+
+```bash
+src/hands/cua-mani stato
+python3 scripts/check_mcp.py
+```
+
+The check requests MCP initialization and tool discovery. It never clicks, types or opens the microphone. Look for `voce_apri`, `voce_ascolta`, `voce_rispondi` and the Mani tools `list_windows`, `get_window_state` and `run_steps`.
+
+1. In Claude Code, type *“Parliamo a voce”*.
+2. In Safari, click **Parla** and allow microphone access. If Parakeet is still loading, wait for the first download and try again.
+3. Say *“Apri Safari”*. The app should come forward without a spoken receipt.
+4. Ask *“Che cosa puoi fare?”*. During playback, say *“Aspetta”*. The audio should stop. A Mac action already in progress may still finish.
+5. Press **Chiudi** on the microphone page to stop listening. Exit Claude Code when done. To stop the Mani daemon, run `src/hands/cua-mani off`.
+
+## Privacy and permissions
+
+- The microphone page sends audio to the local speech service on `127.0.0.1:8771`. Whisper is an optional local second pass for uncertain transcriptions. It requires the configured model file and `/opt/homebrew/bin/whisper-cli`.
+- A partial transcript can reach Jev before a final phrase matches a local rule. Jev also receives the frontmost app name and configured choices such as page titles and aliases. The optional Gemini router receives text if enabled. Claude handles requests forwarded to the session. ElevenLabs or Gemini TTS receives text to speak.
+- The example manifest includes sensitive apps such as Terminal, Messages and Spark. Review it before starting the driver and remove apps you do not need. Cua restrictions apply to Cua. Direct AppleScript and macOS commands use separate OS permissions. Skill instructions about confirmations and read-only access are behavioral rules.
+- The local log `data/voce_registro.jsonl` can contain transcripts and replies. The latency report prints aggregate timings. Keep raw logs private. Configuration and data files are ignored by Git.
+- The driver daemon has a 24-hour limit. If the driver expires, reconnect Mani. If the microphone is unavailable, inspect `data/voce_stt.log` and check for a competing voice session.
+
+## Updating
+
+Router and local rule edits reload on a subsequent request. Reload the microphone page for HTML changes. Changes to `voce_stt.py` require a new transcription service process. Reconnecting Voce alone may reuse an existing service. End the voice session before restarting the service or rebooting. If skill files changed, compare them with your installed copies first. The installer preserves local edits.

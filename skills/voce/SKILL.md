@@ -19,7 +19,7 @@ description: Conversazione a voce con l'utente attraverso l'MCP «voce» (Parake
 
 # Voce: l'utente parla, Claude lavora e risponde
 
-Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (mezzo secondo di silenzio), Parakeet trascrive sul Mac in un decimo di secondo e la frase arriva a questa sessione. Quello che l'utente sente è il testo di `voce_rispondi`, letto parola per parola dalla voce di ElevenLabs in streaming (di riserva Google, poi la voce del Mac). L'utente può interrompere: se parla sopra, la voce si ferma e la sua frase arriva come le altre. Prima trascriveva Gemini, che a volte rispondeva da solo inventando, e una volta ha scritto l'italiano in coreano. Tutto il resto (posta, calendario, vault, Linear, ricerche, bozze) lo fa Claude con le regole e gli strumenti di sempre.
+Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (mezzo secondo di silenzio), Parakeet trascrive sul Mac in un decimo di secondo e la frase arriva a questa sessione. Quello che l'utente sente è il testo di `voce_rispondi`, letto parola per parola dalla voce di ElevenLabs in streaming (di riserva Google, poi la voce del Mac). L'utente può interrompere: se parla sopra, la voce si ferma e la sua frase arriva come le altre. Tutto il resto (posta, calendario, vault, Linear, ricerche, bozze) lo fa Claude con le regole e gli strumenti di sempre.
 
 ## Il giro
 
@@ -51,7 +51,7 @@ Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (me
 
 ### Quanto dire che ci vuole (stima onesta, arrotondata in su)
 
-1. Calendario, un file del vault, `STATO.md`: «un attimo» (sotto i 10 secondi).
+1. Calendario o un file locale: «un attimo» (sotto i 10 secondi).
 2. Ricerca in un archivio locale, una mail precisa: «qualche secondo».
 3. Posta del giorno nelle tre caselle, una trascrizione di riunione, una ricerca web: «un minuto».
 4. Giro, analisi di più fonti, bozza lunga, documento: «un paio di minuti», e si offre: «ti dico io quando ho finito».
@@ -67,7 +67,7 @@ Le sue frasi arrivano insieme alla risposta successiva, unite da «…». Conta 
 
 ## Se l'utente chiede di usare il Mac
 
-Per le azioni visibili specifica `pid` e `window_id` al livello principale di `run_steps`. Il controllo della skill usa questi riferimenti per mantenere la finestra davanti. Se segnala una nuova frase, leggi la coda prima di riprovare. Se l'utente chiede di mostrare un punto già identificato su una pagina Safari, usa `voce_mostra(testo)` con l'etichetta esatta del punto. Il comando mostra senza cliccare. Se non trova una corrispondenza univoca, osserva la finestra.
+Per le azioni visibili specifica `pid` e `window_id` al livello principale di `run_steps`. Il controllo della skill usa questi riferimenti per mantenere la finestra davanti. Se segnala una nuova frase, leggi la coda prima di riprovare. Per mostrare una zona in Safari usa Mani e verifica la finestra, senza cliccare sul contenuto.
 
 «Apri Note» e «Apri Note e scrivi …» possono essere eseguiti dalla pagina mentre l'utente parla. La dettatura diretta crea una nota nuova. Le frasi già gestite sul Mac non arrivano a Claude. Se l'utente si riferisce alla nota appena dettata, controlla la nota davanti prima di agire. Non ricrearla. Se invece ricevi la richiesta completa, segui la procedura qui sotto.
 

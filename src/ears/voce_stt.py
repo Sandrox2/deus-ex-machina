@@ -135,7 +135,7 @@ class Gestore(BaseHTTPRequestHandler):
             esito = note_live.aggiorna(uuid.uuid4().hex, testo, True) if testo else {"gestita": False}
             if testo and not esito.get("gestita"):
                 esito = mac_veloce.prova(testo)
-                registra("veloce", f"{testo} → {esito.pop('veloce', '')}")
+                registra("veloce", esito.pop("veloce", ""))
             self._json(esito)
             return
         live = re.fullmatch(r"/live/([0-9a-f]{32})/(parziale|fine|stop)", self.path)
@@ -143,6 +143,7 @@ class Gestore(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         if live and live[2] == "stop":
+            mac_veloce.scarta(live[1])
             self._json(note_live.aggiorna(live[1], "", True))
             return
         if not live and self.path not in ("/stt", "/prova"):  # /prova: trascrive senza passare la frase a Claude
@@ -164,12 +165,12 @@ class Gestore(BaseHTTPRequestHandler):
             fine = live[2] == "fine"
             esito = note_live.aggiorna(live[1], testo, fine)
             if not fine and testo and not esito.get("gestita"):
-                mac_veloce.anticipa(testo)  # Gemini comincia a decidere mentre l'utente parla
+                mac_veloce.anticipa(testo, live[1])
             if fine and testo and not esito.get("gestita"):
-                # Tutto quello che le regole fisse non prendono passa dallo smistatore veloce (Gemini Flash Lite).
-                esito = mac_veloce.prova(testo)
-                registra("veloce", f"{testo} → {esito.pop('veloce', '')}")
+                esito = mac_veloce.prova(testo, live[1])
+                registra("veloce", esito.pop("veloce", ""))
             if fine:
+                mac_veloce.scarta(live[1])
                 tipo = "ferma" if esito.get("avviso") else "dettata" if esito.get("scritta") else esito.get("azione")
                 registra("stt_live", f"{time.time()-t:.2f}s {tipo or ('locale' if esito['gestita'] else 'claude')}")
             self._json({"testo": testo, **esito})

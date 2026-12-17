@@ -55,7 +55,7 @@ const inCorso = new Set();
 function ascoltoLive(sessione, disponibile) {
   const prima = [];
   return {
-    onFrameProcessed: (_, frame) => {
+    onFrameProcessed: (prob, frame) => {
       if (!attivo || sessione !== sessioneVoce || !disponibile) return;
       prima.push(frame.slice());
       if (prima.length > 8) prima.shift();
@@ -63,7 +63,11 @@ function ascoltoLive(sessione, disponibile) {
       if (!d || d.ferma || d.n + frame.length > d.audio.length) return;
       d.audio.set(frame, d.n);
       d.n += frame.length;
-      if (d.invio || d.n < d.prossimo) return;
+      // Un ultimo parziale a inizio pausa lascia al router quasi tutto il silenzio finale.
+      if (prob.isSpeech >= 0.5) { d.voce = d.n; d.pausaInviata = false; }
+      const pausa = d.voce && !d.pausaInviata && d.n - d.voce >= 1024 && d.n >= 10240;
+      if (d.invio || (d.n < d.prossimo && !pausa) || d.pausaInviata) return;
+      if (pausa) d.pausaInviata = true;
       d.prossimo = d.n + 6400;
       d.invio = fetch(d.url + "parziale", { method: "POST", body: d.audio.slice(0, d.n) })
         .then(r => { if (!r.ok) throw Error(); return r.json(); })
@@ -76,7 +80,7 @@ function ascoltoLive(sessione, disponibile) {
           }
           if (esito.testo) d.riga.textContent = esito.testo;
           // Non continuare a ritrascrivere una conversazione ordinaria.
-          if (d.n > 32000 && !esito.gestita && !/\bapri(?:mi)?\b/i.test(esito.testo)) d.ferma = true;
+          if (d.n > 48000 && !esito.gestita && !/\bapri(?:mi)?\b/i.test(esito.testo)) d.ferma = true;
         })
         .catch(() => { d.ferma = true; })
         .finally(() => { d.invio = null; });
@@ -87,12 +91,13 @@ function ascoltoLive(sessione, disponibile) {
       if (!disponibile || parlo || !attivo || sessione !== sessioneVoce) return;
       const id = crypto.randomUUID().replaceAll("-", "");
       const d = { url: STT + "/live/" + id + "/", audio: new Float32Array(16000 * 20),
-                  n: 0, prossimo: 16000, riga: aggiungi("user", "…") };
+                  n: 0, prossimo: 12288, riga: aggiungi("user", "…") };
       for (const f of prima) { d.audio.set(f, d.n); d.n += f.length; }
       dettatura = d;
       inCorso.add(d);
     },
     onVADMisfire: () => {
+      if (dettatura?.pausa) mic.setOptions({ redemptionMs: 450 });
       if (dettatura) { dettatura.riga.remove(); inCorso.delete(dettatura); dettatura = null; }
       spia(parlo ? "parlo" : "");
     },
