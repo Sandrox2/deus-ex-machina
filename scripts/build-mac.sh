@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p build
+work=$(mktemp -d "$PWD/build/Voce.XXXXXXXX")
+app="$work/Voce.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp macos/Voce/Info.plist "$app/Contents/Info.plist"
+/usr/bin/plutil -lint "$app/Contents/Info.plist"
+swiftc -O -target arm64-apple-macos12.0 -module-cache-path "$PWD/build/Modules" \
+    macos/Voce/*.swift -o "$app/Contents/MacOS/Voce"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+printf 'Built %s\n' "$app"
