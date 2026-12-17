@@ -1,4 +1,18 @@
 -- Only start a command in the new tab. Never send text to a pre-existing TTY.
+on allTTYs()
+    set found to {}
+    tell application "Terminal"
+        repeat with w in windows
+            set devices to tty of every tab of w
+            repeat with device in devices
+                set t to contents of device
+                if t is not "" and t is not in found then set end of found to t
+            end repeat
+        end repeat
+    end tell
+    return found
+end allTTYs
+
 on run argv
     set launcher to quoted form of (item 1 of argv)
     set driver to quoted form of "/Applications/CuaDriver.app/Contents/MacOS/cua-driver"
@@ -17,8 +31,7 @@ on run argv
         activate
         set win to front window
         set winID to id of win
-        set previousTTYs to tty of every tab of win
-        set previousCount to count of tabs of win
+        set previousTTYs to my allTTYs()
         set activeTTY to tty of selected tab of win
     end tell
     set params to "{\"app\":\"com.apple.Terminal\",\"window_id\":" & winID & ",\"session\":\"voce-launch\",\"delivery_mode\":\"foreground\",\"steps\":[{\"hotkey\":{\"keys\":[\"cmd\",\"t\"]}}]}"
@@ -38,22 +51,28 @@ on run argv
             keystroke "t" using command down
         end tell
     end if
+    -- A new tab may have its own window ID. Check device identity across
+    -- all windows, including windows that were in the background.
     repeat 50 times
         delay 0.1
         tell application "Terminal"
-            if (id of front window) is not winID then error "Window changed"
-            if (count of tabs of front window) is (previousCount + 1) then
-                set targetTab to selected tab of front window
-                set newTTY to tty of targetTab
-                if newTTY is not "" and newTTY is not in previousTTYs and not busy of targetTab then
-                    delay 0.15
-                    if (id of front window) is not winID or (tty of selected tab of front window) is not newTTY then error "Tab changed"
-                    if (count of tabs of front window) is not (previousCount + 1) or busy of targetTab then error "Tab busy"
-                    do script launcher in targetTab
-                    return
-                end if
+            set targetTab to selected tab of front window
+            set newTTY to tty of targetTab
+            set fresh to newTTY starts with "/dev/tty" and newTTY is not in previousTTYs
+            set occupied to busy of targetTab
+            if fresh and not occupied then
+                delay 0.15
+                set currentTTYs to my allTTYs()
+                if (count of currentTTYs) is not ((count of previousTTYs) + 1) then error "Unexpected tab count"
+                repeat with original in previousTTYs
+                    if (contents of original) is not in currentTTYs then error "Terminal tabs changed"
+                end repeat
+                if (tty of selected tab of front window) is not newTTY then error "Tab changed"
+                if (tty of targetTab) is not newTTY or busy of targetTab then error "Tab busy"
+                do script launcher in targetTab
+                return "Verified new Terminal tab"
             end if
         end tell
     end repeat
-    error "No new Terminal tab"
+    error "No new Terminal tab. Driver=" & (useDriver as text) & ", fresh=" & (fresh as text) & ", busy=" & (occupied as text)
 end run

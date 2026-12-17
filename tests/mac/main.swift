@@ -11,7 +11,7 @@ precondition(!c.canStart)
 precondition(!c.update(server: true, ears: true, pid: 12))
 c.pageReady = true
 precondition(!c.canStart)
-c.wantsMic = true
+c.requestMic(true)
 precondition(c.canStart)
 precondition(!c.update(server: false, ears: true, pid: nil))
 precondition(!c.canStart)
@@ -22,7 +22,18 @@ precondition(c.canStart)
 precondition(c.update(server: true, ears: true, pid: 13))
 c.pageReady = true
 precondition(!c.wantsMic && !c.canStart)
-print("OK: trusted navigation, reconnection, different session")
+_ = c.update(server: false, ears: true, pid: nil)
+c.requestMic(true)
+_ = c.update(server: true, ears: true, pid: 14)
+c.pageReady = true
+precondition(c.canStart)
+_ = c.update(server: false, ears: true, pid: nil)
+c.requestMic(true)
+c.requestMic(false)
+_ = c.update(server: true, ears: true, pid: 15)
+c.pageReady = true
+precondition(!c.canStart)
+print("OK: trusted navigation, explicit restart, different session, pause during startup")
 import AVFoundation
 var detector = Detector()
 var starts = 0, ends = 0, partials = 0

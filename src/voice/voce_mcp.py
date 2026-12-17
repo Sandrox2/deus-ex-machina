@@ -18,9 +18,11 @@ from google import genai
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # config.py sta in src/
 import config
 from config import NOME
+from revision import revision
+SOURCE_REVISION = revision("voice")
 VOICE_ID = config.CONFIG["elevenlabs_voice_id"]  # voce ElevenLabs, configurabile in config/config.json
 MODEL_ID = config.CONFIG["elevenlabs_model_id"]
-import urllib.request
+import urllib.error, urllib.request
 
 
 def sintesi_mac(testo: str) -> tuple[bytes, str]:
@@ -207,7 +209,7 @@ class Gestore(BaseHTTPRequestHandler):
             self.wfile.write(corpo)
         elif self.path == "/coda":
             adesso = time.monotonic()
-            self._json({"in_attesa": richieste.qsize(), "claude": PID_CLAUDE,
+            self._json({"in_attesa": richieste.qsize(), "claude": PID_CLAUDE, "revision": SOURCE_REVISION,
                         "attiva": adesso - ultima_pagina < 8 and adesso - ultimo_comando < 120})
         elif self.path == "/risposta":  # attesa lunga: la pagina chiede se Claude ha risposto
             # Una scheda ricaricata non deve consumare le risposte della nuova connessione.
@@ -335,13 +337,19 @@ def avvia_orecchie():
     """Parakeet in locale (voce_stt.py, porta 8771): se non risponde lo si avvia, staccato da questo processo.
     Il caricamento del modello dura qualche secondo; la pagina aspetta che /stato dica pronto."""
     try:
-        urllib.request.urlopen("http://127.0.0.1:8771/stato", timeout=1).read()
+        with urllib.request.urlopen("http://127.0.0.1:8771/stato", timeout=1) as response:
+            stato = json.load(response)
+    except urllib.error.URLError as ex:
+        if not isinstance(ex.reason, ConnectionRefusedError):
+            raise
+    else:
+        if stato.get("errore"):
+            with urllib.request.urlopen("http://127.0.0.1:8771/riprova", data=b"", timeout=2) as response:
+                response.read()
         return
-    except Exception:
-        pass
-    registro = open(config.DATI / "voce_stt.log", "a")
-    subprocess.Popen([shutil.which("uv") or str(Path.home() / ".local/bin/uv"), "run", "--quiet", "--script", str(ORECCHIE / "voce_stt.py")], cwd=ORECCHIE,
-                     stdout=registro, stderr=registro, stdin=subprocess.DEVNULL, start_new_session=True)
+    with open(config.DATI / "voce_stt.log", "a") as registro:
+        subprocess.Popen([shutil.which("uv") or str(Path.home() / ".local/bin/uv"), "run", "--quiet", "--script", str(ORECCHIE / "voce_stt.py")], cwd=ORECCHIE,
+                         stdout=registro, stderr=registro, stdin=subprocess.DEVNULL, start_new_session=True)
     registra("stt_avviato")
 
 

@@ -12,8 +12,14 @@ struct Connection {
     var pageReady = false
     var earsReady = false
     var reachable = false
-    var wantsMic = false
+    private(set) var wantsMic = false
     var canStart: Bool { reachable && pageReady && earsReady && wantsMic }
+
+    // Only an explicit start while offline can bind the mic to a new session.
+    mutating func requestMic(_ on: Bool) {
+        if on && !reachable { assistant = nil }
+        wantsMic = on
+    }
 
     mutating func update(server: Bool, ears: Bool, pid: Int?) -> Bool {
         let changed = server && assistant != nil && pid != assistant

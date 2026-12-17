@@ -16,7 +16,7 @@ mkdir -p build "$HOME/Applications"
 lock="$(git rev-parse --git-dir)/voce-install.lock"
 mkdir "$lock" || fail 'Another install is in progress.'
 trap 'rmdir "$lock"' EXIT
-python3 scripts/setup.py --check
+python3 scripts/setup.py --check-installed
 python3 -m unittest discover -s tests -q
 scripts/test-mac.sh
 osacompile -o build/Launch.scpt macos/Voce/Terminal.applescript
@@ -28,19 +28,22 @@ test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$sha" || fail 'Remot
 installed="$HOME/Applications/Voce.app"
 test ! -L "$installed" || fail 'Unexpected symlink for Voce.app.'
 stage=$(mktemp -d "$HOME/Applications/.voce-stage.XXXXXXXX")
-ditto "$app" "$stage/Voce.app"
+mv "$app" "$stage/Voce.app"
 codesign --verify --strict "$stage/Voce.app"
+receipt=$(git rev-parse --git-path voce-release.sha256)
+shasum -a 256 "$stage/Voce.app/Contents/MacOS/Voce" | cut -d' ' -f1 > "$stage/receipt"
 if [[ -e "$installed" ]]; then
     test "$(plutil -extract CFBundleIdentifier raw "$installed/Contents/Info.plist")" = com.lemons.voce || fail 'Unrelated application at destination.'
     mkdir -p "$HOME/Archivio"
     backup=$(mktemp -d "$HOME/Archivio/Voce-$(date +%Y%m%d-%H%M%S).XXXXXXXX")
-    mv "$installed" "$backup/Voce.app"
-    echo "Rollback: $backup/Voce.app"
+    mv "$installed" "$backup/Voce.app.rollback"
+    echo "Rollback: $backup/Voce.app.rollback"
 fi
 if ! mv "$stage/Voce.app" "$installed"; then
-    if [[ -n "${backup:-}" ]]; then mv "$backup/Voce.app" "$installed"; fi
+    if [[ -n "${backup:-}" ]]; then mv "$backup/Voce.app.rollback" "$installed"; fi
     fail 'Install failed.'
 fi
+mv "$stage/receipt" "$receipt"
 rmdir "$stage"
 python3 scripts/version.py
 echo 'Installed on disk. Quit and reopen the app to change a running version.'

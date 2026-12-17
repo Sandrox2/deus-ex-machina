@@ -77,4 +77,6 @@ The check requests MCP initialization and tool discovery. It never clicks, types
 
 ## Updating
 
-Router and local rule edits reload on a subsequent request. Reload the microphone page for HTML changes. Changes to `voce_stt.py` require a new transcription service process. Reconnecting Voce alone may reuse an existing service. End the voice session before restarting the service or rebooting. Skills are linked to the checkout. Restart Claude Code to load updates.
+Use the [Mac release procedure](MAC.md#build-and-install) on each Mac. Finish the current conversation before updating. Restart Claude Code for MCP and skill changes. Parakeet is a separate process that loads the router and local rules at startup. Restart that service after Python changes, or reboot when convenient. Reload Safari after HTML changes.
+
+With both services running, use `python3 scripts/version.py --services` to compare their loaded Python sources to this checkout. A missing fingerprint indicates a service from before 0.3.1. The check reads local status endpoints without sending audio or consuming replies.

@@ -146,6 +146,7 @@ async function avvia() {
   ctxAudio = ctxAudio || new AudioContext({ sampleRate: 24000 });  // creato al clic: Safari lo lascia suonare
   ctxAudio.resume().catch(() => {});
   const pronto = await fetch(STT + "/stato").then((r) => r.json()).catch(() => ({ pronto: false }));
+  if (pronto.errore) { stato("Caricamento di Parakeet fallito. Chiedi a Claude di richiamare voce_apri."); return; }
   if (!pronto.pronto) { stato("Parakeet non è acceso o sta ancora caricando: riprova tra qualche secondo."); return; }
   const sessione = ++sessioneVoce;
   ultimaFrase = "";

@@ -10,9 +10,10 @@ import AVFoundation
     var conversation: Conversation?
     var activation = 0
     var queuedAt: Date?
-    var lastFailure: String?
+    var launchAttempt = 0
     var triedRecovery = false
     var stale = false
+    var modelFailed = false
     var item: NSStatusItem!
     var timer: Timer?
     var state = Connection()
@@ -36,7 +37,7 @@ import AVFoundation
     }()
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        state.wantsMic = true
+        state.requestMic(true)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 620),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
@@ -113,8 +114,12 @@ import AVFoundation
     func requestMic(_ on: Bool) {
         notice = nil
         triedRecovery = false
-        state.wantsMic = on
-        if on && !state.reachable { startAssistant() }
+        state.requestMic(on)
+        if !on { launchWhenOffline = false }
+        if on && !state.reachable && !waitingForLaunch {
+            launchWhenOffline = true
+            check()
+        }
         syncMic()
         render()
     }
@@ -174,7 +179,11 @@ import AVFoundation
     @objc func reconnect() {
         notice = nil
         resetPage()
-        if !state.reachable { startAssistant() }
+        if !state.reachable && !waitingForLaunch {
+            // Explicit reconnect can adopt the new session only if audio was requested.
+            state.requestMic(state.wantsMic)
+            launchWhenOffline = true
+        }
         check()
     }
     func resetPage() {
@@ -201,11 +210,13 @@ import AVFoundation
             let (q, s) = await (queue, stt)
             checking = false
             let online = q?["in_attesa"] is Int && q?["attiva"] is Bool
+            modelFailed = s?["errore"] as? Bool == true
             failures = online ? 0 : failures + 1
             let changed = state.update(server: online, ears: s?["pronto"] as? Bool == true, pid: q?["claude"] as? Int)
             if changed { resetPage() }
             if online {
                 if waitingForLaunch { notice = nil; waitingForLaunch = false }
+                launchAfter = .distantPast
                 launchWhenOffline = false
                 state.pageReady = true
                 if (q?["in_attesa"] as? Int ?? 0) > 0 {
@@ -219,7 +230,7 @@ import AVFoundation
                     state.pageReady = true
                 }
             } else if waitingForLaunch && Date() >= launchAfter {
-                launchError()
+                launchError("Claude non risponde. Controlla il pannello di Terminale.")
             } else if launchWhenOffline && failures >= 1 && q == nil && Date() >= launchAfter {
                 launchWhenOffline = false
                 launch()
@@ -232,13 +243,13 @@ import AVFoundation
     @objc func startAssistant() {
         if state.reachable { show(); return }
         guard !waitingForLaunch else { return }
-        failures = max(1, failures)
-        launchWhenOffline = true
-        check()
+        requestMic(true)
     }
     func launch() {
         guard Date() >= launchAfter else { return }
-        launchAfter = Date().addingTimeInterval(25)
+        launchAttempt += 1
+        let attempt = launchAttempt
+        launchAfter = Date().addingTimeInterval(60)
         waitingForLaunch = true
         notice = "Avvio in Terminale"
         guard let command = Bundle.main.path(forResource: "Avvia-Claude", ofType: "command"),
@@ -249,23 +260,27 @@ import AVFoundation
         task.arguments = [script, command, NSHomeDirectory() + "/.cua-driver/mani.sock"]
         task.terminationHandler = { process in
             if process.terminationStatus != 0 {
-                DispatchQueue.main.async { [weak self] in self?.launchError() }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.launchAttempt == attempt else { return }
+                    self.launchError()
+                }
             }
         }
         do { try task.run() } catch { launchError() }
     }
-    func launchError() {
-        guard !state.reachable else { return }
+    func launchError(_ message: String = "Pannello non aperto. Controlla i permessi di Terminale.") {
+        guard waitingForLaunch, !state.reachable else { return }
         waitingForLaunch = false
         launchAfter = .distantPast
-        state.wantsMic = false
-        notice = "Controlla Terminale e i permessi di Claude Code."
+        state.requestMic(false)
+        notice = message
         render()
     }
 
     var label: String {
         if let notice { return notice }
         if !state.reachable { return failures < 2 ? "Connessione…" : "In attesa di Claude Code" }
+        if modelFailed { return "Parakeet non caricato. Chiedi a Claude di richiamare voce_apri." }
         if !state.earsReady { return "In attesa di Parakeet" }
         if !state.pageReady { return "Caricamento di Voce…" }
         if !state.wantsMic { return "Microfono spento" }
@@ -280,7 +295,7 @@ import AVFoundation
     private var previousStatus = ""
     func render() {
         // Only state transitions, no transcripts, identifiers, audio or credentials.
-        let status = "server=\(state.reachable) stt=\(state.earsReady) audio=\(activity) queue=\(stale) error=\(notice != nil)"
+        let status = "server=\(state.reachable) stt=\(state.earsReady) audio=\(activity) queue=\(stale) launch=\(waitingForLaunch) error=\(modelFailed || (notice != nil && !waitingForLaunch))"
         if status != previousStatus {
             previousStatus = status
             let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/com.lemons.voce")

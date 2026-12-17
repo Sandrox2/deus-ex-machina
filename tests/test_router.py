@@ -101,6 +101,19 @@ class Router(unittest.TestCase):
             self.assertIn("assente", r.prova(REQUEST, "old")["veloce"])
         self.assertEqual(self.model.call_count, 2)
 
+    def test_second_step_exception_does_not_repeat_first(self):
+        self.model.return_value = {"passi": OPEN["passi"] * 2, "da": "jev"}
+        self.action.side_effect = [{"gestita": True}, OSError("second action failed")]
+        with patch.object(r.time, "sleep"):
+            result = r.prova(REQUEST)
+        self.assertEqual(self.action.call_count, 2)
+        self.assertTrue(result["gestita"])
+        self.assertTrue(result["avviso"])
+
+    def test_first_step_failure(self):
+        self.action.side_effect = OSError("no action")
+        self.assertFalse(r.prova(REQUEST)["gestita"])
+
     def test_failure(self):
         self.model.side_effect = OSError()
         r.anticipa(REQUEST, "a")

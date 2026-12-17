@@ -111,6 +111,7 @@ final class Capsule: NSPanel {
         let title: String
         switch label {
         case "Microfono spento": title = "In pausa"
+        case let message where message.hasPrefix("Parakeet non caricato"): title = "Errore Parakeet"
         case "In attesa di Parakeet": title = "Parakeet…"
         case "In attesa di Claude Code": title = "Claude Code…"
         case "Caricamento di Voce…", "Avvio microfono…": title = "Microfono…"

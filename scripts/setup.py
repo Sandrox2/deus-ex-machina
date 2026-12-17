@@ -44,7 +44,7 @@ def installed():
     return json.loads(config.read_text()).get("mcpServers", {})
 
 
-def issues():
+def issues(require_installed=False):
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         yield "Use a native Apple Silicon macOS shell."
     if sys.version_info < (3, 11):
@@ -69,6 +69,11 @@ def issues():
         target = SKILLS / name
         if (target.exists() or target.is_symlink()) and target.resolve() != (ROOT / "skills" / name).resolve():
             yield f"Different skill already present: {target}"
+        if require_installed:
+            if not target.is_dir():
+                yield f"Missing skill: {name}"
+            if name not in existing:
+                yield f"Missing user MCP: {name}"
         if name in existing:
             item = existing[name]
             if [item.get("command"), *item.get("args", [])] != cmd:
@@ -92,13 +97,14 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--prepare", action="store_true", help="Create missing settings for review")
     mode.add_argument("--check", action="store_true", help="Check prerequisites and conflicts (default)")
+    mode.add_argument("--check-installed", action="store_true", help="Also require active skill links and MCP registrations")
     mode.add_argument("--install", action="store_true", help="Install skills and register both MCP servers")
     args = parser.parse_args()
     if args.prepare:
         prepare()
         print("Review the app manifest and settings before --install.")
     else:
-        errors = list(issues())
+        errors = list(issues(require_installed=args.check_installed))
         if errors:
             sys.exit("\n".join(errors))
         if args.install:

@@ -18,7 +18,7 @@ scripts/release-mac.sh
 python3 scripts/version.py
 ```
 
-The installer accepts only a clean main branch that matches GitHub. It builds and signs locally, saves the previous bundle under ~/Archivio and reports the Git revision. A new local signature may trigger a macOS permission prompt. Quit and reopen Voce after installing. Restart an existing voice session to load changed MCP code. Team members run the update separately on their Macs.
+The installer accepts only a clean main branch that matches GitHub. It builds and signs locally, saves the previous bundle as `Voce.app.rollback` under ~/Archivio and records the executable’s SHA-256 digest in the local Git directory. The version check flags a replaced executable even if the embedded commit is unchanged. Earlier installations have no receipt. A new local signature may trigger a macOS permission prompt. Quit and reopen Voce after installing. Restart an existing voice session to load changed MCP code. Team members run the update separately on their Macs.
 
 ## First conversation
 
@@ -30,6 +30,7 @@ The installer accepts only a clean main branch that matches GitHub. It builds an
 ## Recovery
 
 - **In attesa di Claude Code** — Check that Claude Code is running and that the Voce MCP server is connected. Choose *Avvia assistente* from the menu to try again.
+- **Errore Parakeet** — The model failed to load. Ask Claude to call `voce_apri` again. The service retries the failed model load once per request.
 - **Parakeet…** — The speech service is unavailable or still loading. Ask Claude to call `voce_apri` again to start the service if it is down.
 - **Riconnetti** — Restarts the audio connection. The app preserves a deliberate pause. A detected change of Claude session or system sleep switches listening off.
 - **Esci da Voce** — Quits the client. Claude Code and its services have their own lifecycle.

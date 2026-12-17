@@ -42,6 +42,18 @@ class Install(unittest.TestCase):
             self.assertEqual(shlex.split(hook), ["python3", "$HOME/.claude/skills/voce/voce_focus.py"])
             self.assertEqual((s.SKILLS / "voce/voce_focus.py").resolve(), s.ROOT / "src/hands/voce_focus.py")
 
+    def test_release_requires_all_links_and_servers(self):
+        s = self.setup
+        s.prepare()
+        self.assertEqual(len(list(s.issues(require_installed=True))), 4)
+        servers = {name: {"command": cmd[0], "args": cmd[1:]} for name, cmd in s.servers().items()}
+        (s.HOME / ".claude.json").write_text(json.dumps({"mcpServers": servers}))
+        s.install()
+        self.assertEqual(list(s.issues(require_installed=True)), [])
+        servers["voce"]["command"] = "/wrong/uv"
+        (s.HOME / ".claude.json").write_text(json.dumps({"mcpServers": servers}))
+        self.assertEqual(len(list(s.issues(require_installed=True))), 1)
+
     def test_protect_existing(self):
         s = self.setup
         s.prepare()
