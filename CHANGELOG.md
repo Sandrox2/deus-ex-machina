@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.3.5 · 17 December 2026
+
+- Follow the Mac's audio devices like a call app. Connect or remove AirPods, or pick another microphone or speaker, and Voce moves to the new default within about a second without a click.
+
 ## 0.3.4 · 17 December 2026
 
 - Open the microphone during a call and with Bluetooth headsets. When echo cancellation is refused or delivers no audio, Voce falls back to plain input, and it builds a fresh audio engine after every device change.

@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import Foundation
 
 final class InputConverter {
@@ -67,6 +68,11 @@ enum Trace {
     private var observer: NSObjectProtocol?
     private var restart: Task<Void, Never>?
     private var reopened = [Date]()
+    private var watching = false
+    // macOS reports a new default microphone or speaker here even when the engine itself stays silent about it.
+    private lazy var defaultDeviceChanged: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        MainActor.assumeIsolated { self?.deviceChanged() }
+    }
     private var frames = 0
     private var generation = 0
     private var pending = 0
@@ -89,6 +95,7 @@ enum Trace {
             do { try open(voiceProcessing: false) }
             catch { running = false; close(); throw error }
         }
+        watchDefaults(true)
         settle(echoCancellation ? [false, true, false] : [false], after: 0, checkCurrent: true)
     }
 
@@ -116,6 +123,18 @@ enum Trace {
             guard let self, !Task.isCancelled, self.running else { return }
             Trace.write("gave up")
             self.onFailure?("Microfono non disponibile. Controlla l’ingresso audio.")
+        }
+    }
+
+    private func watchDefaults(_ on: Bool) {
+        guard on != watching else { return }
+        watching = on
+        for selector in [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice] {
+            var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                                     mElement: kAudioObjectPropertyElementMain)
+            let system = AudioObjectID(kAudioObjectSystemObject)
+            if on { AudioObjectAddPropertyListenerBlock(system, &address, .main, defaultDeviceChanged) }
+            else { AudioObjectRemovePropertyListenerBlock(system, &address, .main, defaultDeviceChanged) }
         }
     }
 
@@ -176,9 +195,12 @@ enum Trace {
     // switches profile, so wait for them to settle and then reopen the microphone on the new device.
     private func deviceChanged() {
         guard running else { return }
-        Trace.write("device changed")
         let now = Date()
-        reopened = reopened.filter { now.timeIntervalSince($0) < 20 } + [now]
+        // The engine and the system both announce one switch, more than once: count it as a single incident.
+        if reopened.last.map({ now.timeIntervalSince($0) > 1 }) ?? true {
+            Trace.write("device changed")
+            reopened = reopened.filter { now.timeIntervalSince($0) < 20 } + [now]
+        }
         if reopened.count > 8 {
             restart?.cancel()
             Trace.write("too many device changes")
@@ -191,6 +213,7 @@ enum Trace {
     enum AudioError: Error { case noInput, badResponse, noSound }
     func stop() {
         running = false
+        watchDefaults(false)
         generation += 1
         restart?.cancel()
         restart = nil
