@@ -7,6 +7,9 @@ final class InputConverter {
     init?(_ source: AVAudioFormat) {
         guard source.sampleRate > 0, source.channelCount > 0,
               let converter = AVAudioConverter(from: source, to: output) else { return nil }
+        // Voice processing exposes the built-in microphone as a discrete multichannel stream (9 channels on
+        // a MacBook Pro). The default mapping to mono yields silence, so read the processed first channel.
+        if source.channelCount > 1 { converter.channelMap = [0] }
         self.converter = converter
     }
 

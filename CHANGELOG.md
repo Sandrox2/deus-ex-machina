@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.3.2 · 17 December 2026
+
+- Hear the built-in microphone again. With echo cancellation on, a MacBook microphone arrives as nine channels and the conversion to mono produced silence, so Voce showed "In ascolto" without ever detecting speech. Voce now reads the processed first channel.
+
 ## 0.3.1 · 17 December 2026
 
 - Recognize a new Terminal tab even when macOS gives it another window ID. Check that the selected terminal device is new and idle before starting Claude.
