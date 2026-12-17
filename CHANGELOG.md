@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Speak a little faster. The ElevenLabs voice goes from speed 1.15 to 1.2, the most the API accepts; `elevenlabs_speed` in `config/config.json` sets another value between 0.7 and 1.2.
 - Do not lose a short answer. ElevenLabs sometimes returns nothing for a one-word phrase such as *“sì”* or *“no”*, and the phrase vanished. The voice detector has already heard speech, so an empty answer now goes to Parakeet instead.
 
 ## 0.5.2 · 17 December 2026
