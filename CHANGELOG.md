@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep the talking session light. The voice skill used to tell Claude to do every job itself, in silence, so each result piled into the conversation: in one evening the session reached 440,000 tokens and an answer stalled for three minutes with six phrases waiting. Now one short thing is still done in place, but several requests in one breath, or a long job, go to one background helper each, on the smallest model that is enough, and only the outcome comes back: the helper's last step posts one bracketed line to the voice page, which wakes the listener. A bracketed line that starts with “[Dagli agenti” is a report, never the user's words or an order.
 - Speak a little faster. The ElevenLabs voice goes from speed 1.15 to 1.2, the most the API accepts; `elevenlabs_speed` in `config/config.json` sets another value between 0.7 and 1.2.
 - Do not lose a short answer. ElevenLabs sometimes returns nothing for a one-word phrase such as *“sì”* or *“no”*, and the phrase vanished. The voice detector has already heard speech, so an empty answer now goes to Parakeet instead.
 
