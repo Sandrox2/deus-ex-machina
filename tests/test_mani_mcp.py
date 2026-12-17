@@ -52,7 +52,7 @@ class BridgeTest(unittest.TestCase):
         self.off.write_text("")
         refused = self.ask("tools/call", name="click")["result"]
         self.assertTrue(refused["isError"])
-        self.assertIn("spente", refused["content"][0]["text"])
+        self.assertIn("bloccate", refused["content"][0]["text"])
         self.assertEqual(self.ask("tools/list")["result"], {"echo": "tools/list"})  # still connected while off
 
         self.off.unlink()

@@ -16,7 +16,10 @@ import AVFoundation
     var caller = ""
     var newSession = false
     static let useSession = "Scrivi «voce» nella sessione di Claude. Dal menu: sessione nuova"
-    // Mani obeys this file: while it exists the Mani bridge refuses every action (src/hands/mani_mcp.py).
+    // Mani is independent of voice: a Claude session can use the Mac without anyone speaking. This is its own
+    // emergency stop, in the menu. While the file exists the Mani bridge refuses every action (src/hands/mani_mcp.py).
+    var handsOn: Bool { !FileManager.default.fileExists(atPath: handsOff.path) }
+    @objc func toggleHands() { hands(!handsOn); render() }
     let handsOff = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cua-driver/mani.off")
     func hands(_ on: Bool) {
         if on { try? FileManager.default.removeItem(at: handsOff) }
@@ -39,7 +42,8 @@ import AVFoundation
     var applied = false
     var activity = "off"
     var notice: String?
-    let micItem = NSMenuItem(title: "Accendi Voce e Mani", action: #selector(toggleMic), keyEquivalent: "m")
+    let micItem = NSMenuItem(title: "Accendi Voce", action: #selector(toggleMic), keyEquivalent: "m")
+    let handsItem = NSMenuItem(title: "Mani: controllo del Mac", action: #selector(toggleHands), keyEquivalent: "")
     let anywayItem = NSMenuItem(title: "Ascolta comunque", action: #selector(listenAnyway), keyEquivalent: "")
     let infoItem = NSMenuItem(title: "Connessione…", action: nil, keyEquivalent: "")
     let startup = NSMenuItem(title: "Avvia assistente (Claude Code)", action: #selector(startAssistant), keyEquivalent: "")
@@ -53,7 +57,6 @@ import AVFoundation
 
     func applicationDidFinishLaunching(_ n: Notification) {
         state.requestMic(true)
-        hands(true)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 620),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
@@ -89,6 +92,9 @@ import AVFoundation
         anywayItem.target = self
         anywayItem.isHidden = true
         menu.addItem(anywayItem)
+        handsItem.target = self
+        handsItem.toolTip = "Blocco d’emergenza: senza la spunta Claude non può agire sul Mac, in nessuna sessione."
+        menu.addItem(handsItem)
         let keys = NSMenuItem(title: shortcut?.registered == true ? "Scorciatoia    ⌃⌥Spazio" : "⌃⌥Spazio non disponibile", action: nil, keyEquivalent: "")
         keys.isEnabled = false
         menu.addItem(keys)
@@ -130,12 +136,8 @@ import AVFoundation
     }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func sleeping() { requestMic(false) }
-    // The switch: capsule, menu, window and Control-Option-Space. Voice and hands go on and off together.
-    @objc func toggleMic() {
-        let on = !state.wantsMic
-        hands(on)
-        requestMic(on)
-    }
+    // The switch: capsule, menu, window and Control-Option-Space. Voice only: listening and speech.
+    @objc func toggleMic() { requestMic(!state.wantsMic) }
     @objc func listenAnyway() {
         guard state.wantsMic && state.blocked else { return }
         Trace.write("listening during a call on request")
@@ -394,7 +396,8 @@ import AVFoundation
         item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         item.button?.toolTip = label
         infoItem.title = label
-        micItem.title = state.wantsMic ? "Spegni Voce e Mani" : "Accendi Voce e Mani"
+        micItem.title = state.wantsMic ? "Spegni Voce" : "Accendi Voce"
+        handsItem.state = handsOn ? .on : .off
         micItem.state = state.wantsMic ? .on : .off
         anywayItem.isHidden = !(state.wantsMic && state.blocked)
         anywayItem.title = caller.isEmpty ? "Ascolta comunque" : "Ascolta comunque (microfono usato da \(caller))"

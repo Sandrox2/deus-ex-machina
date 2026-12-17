@@ -123,7 +123,7 @@ final class Capsule: NSPanel {
         meter.toolTip = "Clic per interrompere la voce"
         surface.addSubview(meter)
         surface.addSubview(text)
-        // One switch for everything: off means Voce neither listens nor speaks and Mani cannot touch the Mac.
+        // The voice switch: off means Voce neither listens nor speaks. Mani has its own stop in the menu.
         power.target = self
         power.action = #selector(press)
         power.autoresizingMask = [.minXMargin]
@@ -207,7 +207,7 @@ final class Capsule: NSPanel {
         if speaking { meter.samples = [0.05,0.2,0.05,0.8,0.35,0.17,0.6,0.1,0.04] }
         meter.update(activity == "input" || waiting ? level : 0, waiting ? tint.withAlphaComponent(0.55) : tint)
         let hint = label == "In pausa: call in corso" ? "In pausa per la call. Dal menu: Ascolta comunque."
-            : wantsMic ? "Spegni Voce e Mani" : "Accendi Voce e Mani"
+            : wantsMic ? "Spegni Voce" : "Accendi Voce"
         power.on = wantsMic
         if power.toolTip != hint {
             power.toolTip = hint

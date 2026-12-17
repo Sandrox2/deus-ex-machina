@@ -5,7 +5,7 @@
 #   cua-mani on     avvia il demone e toglie il blocco dell'interruttore      cua-mani off   ferma il demone
 #   cua-mani demone avvia solo il demone, senza toccare l'interruttore (lo usa mani_mcp.py)
 #   cua-mani stato  dice se è acceso
-# L'interruttore di Voce non ferma il demone: crea o toglie ~/.cua-driver/mani.off.
+# Il blocco d'emergenza nel menu di Voce non ferma il demone: crea o toglie ~/.cua-driver/mani.off.
 CUA=/Applications/CuaDriver.app/Contents/MacOS/cua-driver
 SOCK="$HOME/.cua-driver/mani.sock"
 PID="$HOME/.cua-driver/mani.pid"
@@ -25,6 +25,6 @@ case "$1" in
   on)    rm -f "$BLOCCO"; accendi && echo "mani accese" ;;
   demone) accendi ;;
   off)   "$CUA" stop --socket "$SOCK" 2>/dev/null; echo "mani spente" ;;
-  stato) if [ -e "$BLOCCO" ]; then echo "spente dall'interruttore di Voce"; elif acceso; then echo "accese"; else echo "spente"; fi ;;
+  stato) if [ -e "$BLOCCO" ]; then echo "bloccate dal menu di Voce"; elif acceso; then echo "accese"; else echo "spente"; fi ;;
   *)     echo "uso: cua-mani mcp|on|off|demone|stato" ;;
 esac

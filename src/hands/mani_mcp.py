@@ -2,8 +2,9 @@
 """Mani MCP bridge between Claude Code and the Cua Driver proxy. Standard library only.
 
 Two jobs:
-1. The switch in Voce. While ~/.cua-driver/mani.off exists every tool call is refused here, at once and
-   without stopping the daemon, so no Claude session loses its connection and switching back on is instant.
+1. The emergency stop in the Voce menu. It is separate from the voice switch: Mani works in any Claude
+   session, with or without voice. While ~/.cua-driver/mani.off exists every tool call is refused here, at
+   once and without stopping the daemon, so no session loses its connection and releasing it is instant.
 2. Survive the daemon. Stopping or expiring the daemon (24 hours at most) kills the driver's own proxy and
    used to disconnect Mani in every session. The bridge starts the daemon and the proxy again on the next
    request and replays the MCP handshake.
@@ -19,7 +20,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OFF = Path(os.environ.get("MANI_OFF") or Path.home() / ".cua-driver/mani.off")
-SPENTE = "Mani spente dall'interruttore di Voce. L'utente le riaccende dalla capsula o dal menu di Voce."
+SPENTE = ("Mani bloccate dall'utente (menu di Voce, voce «Mani: controllo del Mac»). "
+          "Le sblocca lui da quel menu o con `cua-mani on`.")
 CADUTE = "Il driver delle mani si è fermato durante la richiesta. Riprova."
 
 
