@@ -2,6 +2,9 @@ import Cocoa
 import WebKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+    var capsule: Capsule!
+    var shortcut: Shortcut?
+    var amplitude = 0.0
     var window: NSWindow!
     var web: WKWebView!
     var item: NSStatusItem!
@@ -53,7 +56,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         NSLayoutConstraint.activate([statusLabel.centerXAnchor.constraint(equalTo: web.centerXAnchor),
             statusLabel.centerYAnchor.constraint(equalTo: web.centerYAnchor),
             statusLabel.widthAnchor.constraint(lessThanOrEqualTo: web.widthAnchor, constant: -32)])
-        show()
+        capsule = Capsule()
+        capsule.toggle = { [weak self] in self?.toggleMic() }
+        capsule.expand = { [weak self] in self?.show() }
+        shortcut = Shortcut { [weak self] in self?.toggleMic() }
+        if UserDefaults.standard.bool(forKey: "hideCapsule") { show() }
+        else { capsule.orderFrontRegardless() }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -62,6 +70,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         menu.addItem(.separator())
         micItem.target = self
         menu.addItem(micItem)
+        let keys = NSMenuItem(title: shortcut?.registered == true ? "Scorciatoia    ⌃⌥Spazio" : "⌃⌥Spazio non disponibile", action: nil, keyEquivalent: "")
+        keys.isEnabled = false
+        menu.addItem(keys)
+        add(menu, "Mostra / nascondi capsula", #selector(toggleCapsule))
         add(menu, "Mostra / nascondi finestra", #selector(toggle))
         startup.target = self
         menu.addItem(startup)
@@ -88,6 +100,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
     @objc func toggle() {
         if window.isVisible && NSApp.isActive { window.orderOut(nil) } else { show() }
+    }
+    @objc func toggleCapsule() {
+        if capsule.isVisible { capsule.orderOut(nil) }
+        else { capsule.position(); capsule.orderFrontRegardless() }
+        UserDefaults.standard.set(!capsule.isVisible, forKey: "hideCapsule")
     }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func sleeping() { requestMic(false) }
@@ -204,6 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
     }
     func render() {
+        capsule.update(label, activity: activity, wantsMic: state.wantsMic, level: amplitude)
         let symbol = activity == "off" ? "mic.slash.fill" : activity == "output" ? "speaker.wave.2.fill" : "waveform"
         item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         item.button?.toolTip = label
@@ -228,6 +246,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         case "failed": failed()
         case "state":
             guard applied, let name = data["state"] as? String else { return }
+            amplitude = data["level"] as? Double ?? 0
+            if name == activity {
+                if name == "input" { capsule.update(label, activity: activity, wantsMic: state.wantsMic, level: amplitude) }
+                return
+            }
             activity = name
         default: return
         }
