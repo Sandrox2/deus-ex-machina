@@ -33,11 +33,11 @@ The installer accepts only a clean main branch that matches GitHub. It builds an
 7. When another app captures the microphone, Voce assumes a call and pauses (**Pausa · in call**). It resumes when the call ends. Choose *Ascolta comunque* from the menu to listen during that call. macOS speech services are ignored. This needs macOS 14 or later.
 8. Connect or remove AirPods at any time: Voce follows the Mac's default microphone and speaker in about a second, shows **Cambio audio…** and the new device name, and starts the interrupted answer again on the new device.
 9. An answer that arrives while someone is talking waits for the next pause instead of being dropped. Click the bars to silence Voce while it speaks.
-10. Voice is not tied to the session Voce opened. Say or type «voce» in any Claude Code session, including one already at work, and it moves there with the microphone still on. With a session already open Voce waits for that instead of opening another one; *Apri una sessione nuova di Claude* in the menu starts a fresh one.
+10. Voice is not tied to the session Voce opened. Say or type «voce» in any Claude Code session, including one already at work, and it moves there with the microphone still on. With a session already open Voce waits for that instead of opening another one. *Nuova sessione di Claude a voce* (**⌘N** in the menu, also with a right click on the capsule) always opens Claude Code in a fresh Terminal tab and moves voice there, even when another session holds it.
 
 ## Recovery
 
-- **In attesa di Claude Code** — Check that Claude Code is running and that the Voce MCP server is connected. Choose *Avvia assistente* from the menu to try again.
+- **In attesa di Claude Code** — Check that Claude Code is running and that the Voce MCP server is connected. Choose *Nuova sessione di Claude a voce* from the menu to try again.
 - **Errore Parakeet** — The model failed to load. Ask Claude to call `voce_apri` again. The service retries the failed model load once per request.
 - **Parakeet…** — The speech service is unavailable or still loading. Ask Claude to call `voce_apri` again to start the service if it is down.
 - **Microfono non disponibile** — Every attempt to open the input failed. `~/Library/Caches/com.lemons.voce/audio.log` lists the formats, device changes and error codes, never speech or text.

@@ -15,7 +15,7 @@ let states: [(String, String, Bool, String?)] = [
     ("In pausa: call in corso", "off", true, nil),
     ("Cambio audio…", "switch", true, nil),
     ("In ascolto", "ready", true, "AirPods Pro"),
-    ("Scrivi «voce» nella sessione di Claude. Dal menu: sessione nuova", "off", true, nil),
+    ("Scrivi «voce» nella sessione di Claude. Dal menu: Nuova sessione di Claude a voce", "off", true, nil),
     ("Microfono non disponibile. Controlla l’ingresso audio.", "off", false, nil),
     ("Non ti sento", "deaf", true, nil),
     ("Microfono spento", "off", false, nil),

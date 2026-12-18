@@ -15,7 +15,9 @@ import AVFoundation
     var healthySince: Date?
     var caller = ""
     var newSession = false
-    static let useSession = "Scrivi «voce» nella sessione di Claude. Dal menu: sessione nuova"
+    // A fresh voice session was just requested: one Terminal tab per click, even on a double click.
+    var freshAfter = Date.distantPast
+    static let useSession = "Scrivi «voce» nella sessione di Claude. Dal menu: Nuova sessione di Claude a voce"
     // Mani is independent of voice: a Claude session can use the Mac without anyone speaking. This is its own
     // emergency stop, in the menu. While the file exists the Mani bridge refuses every action (src/hands/mani_mcp.py).
     var handsOn: Bool { !FileManager.default.fileExists(atPath: handsOff.path) }
@@ -60,7 +62,7 @@ import AVFoundation
     let handsItem = NSMenuItem(title: "Mani: controllo del Mac", action: #selector(toggleHands), keyEquivalent: "")
     let anywayItem = NSMenuItem(title: "Ascolta comunque", action: #selector(listenAnyway), keyEquivalent: "")
     let infoItem = NSMenuItem(title: "Connessione…", action: nil, keyEquivalent: "")
-    let startup = NSMenuItem(title: "Avvia assistente (Claude Code)", action: #selector(startAssistant), keyEquivalent: "")
+    let startup = NSMenuItem(title: "Nuova sessione di Claude a voce", action: #selector(startAssistant), keyEquivalent: "n")
     // Which engine transcribes depends on the language: fixed Italian or English waits about half a second for a model
     // that accepts a language, Automatic is Parakeet alone in a tenth of a second. The ears own the choice.
     let languageItems: [(String, NSMenuItem)] = [("it", "Italiano"), ("auto", "Automatica · più veloce"), ("en", "English")].map {
@@ -112,6 +114,9 @@ import AVFoundation
         menu.addItem(.separator())
         micItem.target = self
         menu.addItem(micItem)
+        startup.target = self
+        startup.toolTip = "Apre Claude Code in una scheda nuova di Terminale e ci porta la voce, anche se un’altra sessione la tiene."
+        menu.addItem(startup)
         anywayItem.target = self
         anywayItem.isHidden = true
         menu.addItem(anywayItem)
@@ -129,13 +134,13 @@ import AVFoundation
         menu.addItem(keys)
         add(menu, "Mostra / nascondi capsula", #selector(toggleCapsule))
         add(menu, "Mostra / nascondi finestra", #selector(toggle))
-        startup.target = self
-        menu.addItem(startup)
         add(menu, "Prova audio", #selector(testVoice))
         add(menu, "Riconnetti", #selector(reconnect))
         menu.addItem(.separator())
         add(menu, "Esci da Voce", #selector(quit), "q")
         item.menu = menu
+        // The same menu with a right click on the capsule.
+        capsule.contentView?.menu = menu
         render()
         check()
         let tick = Timer(timeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in self?.check() } }
@@ -334,12 +339,19 @@ import AVFoundation
         }
     }
 
+    // Always a fresh Claude Code tab that opens voice. If another session holds it, voce_apri there takes it over
+    // and the microphone stays on through the handover.
     @objc func startAssistant() {
-        if state.reachable { show(); return }
-        guard !waitingForLaunch else { return }
+        guard Date() >= freshAfter, !(waitingForLaunch && !state.reachable) else { return }
+        freshAfter = Date().addingTimeInterval(15)
         newSession = true
-        launchAfter = .distantPast
-        requestMic(true)
+        if state.reachable {
+            requestMic(true)
+            launch()
+        } else {
+            launchAfter = .distantPast
+            requestMic(true)
+        }
     }
     // Claude Code sessions already open, whatever they are doing.
     func sessionsOpen() -> Bool {
@@ -363,6 +375,7 @@ import AVFoundation
             render()
             return
         }
+        let fresh = newSession
         newSession = false
         launchAttempt += 1
         let attempt = launchAttempt
@@ -374,22 +387,24 @@ import AVFoundation
         else { launchError(); return }
         let task = Process()
         task.executableURL = URL(fileURLWithPath:"/usr/bin/osascript")
-        task.arguments = [script, command, NSHomeDirectory() + "/.cua-driver/mani.sock"]
+        // --nuova: the launcher starts Claude even while another session holds the voice.
+        task.arguments = [script, command, NSHomeDirectory() + "/.cua-driver/mani.sock"] + (fresh ? ["--nuova"] : [])
         task.terminationHandler = { process in
             if process.terminationStatus != 0 {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.launchAttempt == attempt else { return }
-                    self.launchError()
+                    self.launchError(force: fresh)
                 }
             }
         }
-        do { try task.run() } catch { launchError() }
+        do { try task.run() } catch { launchError(force: fresh) }
     }
-    func launchError(_ message: String = "Pannello non aperto. Controlla i permessi di Terminale.") {
-        guard waitingForLaunch, !state.reachable else { return }
+    // force: a requested fresh session failed while another one still holds the voice. Say so, leave that one alone.
+    func launchError(_ message: String = "Pannello non aperto. Controlla i permessi di Terminale.", force: Bool = false) {
+        guard force || (waitingForLaunch && !state.reachable) else { return }
         waitingForLaunch = false
         launchAfter = .distantPast
-        state.requestMic(false)
+        if !state.reachable { state.requestMic(false) }
         notice = message
         render()
     }
@@ -436,8 +451,7 @@ import AVFoundation
         micItem.state = state.wantsMic ? .on : .off
         anywayItem.isHidden = !(state.wantsMic && state.blocked)
         anywayItem.title = caller.isEmpty ? "Ascolta comunque" : "Ascolta comunque (microfono usato da \(caller))"
-        startup.title = state.reachable ? "Mostra Voce" : "Apri una sessione nuova di Claude"
-        startup.isEnabled = state.reachable || Date() >= launchAfter
+        startup.isEnabled = Date() >= freshAfter && !(waitingForLaunch && !state.reachable)
         history.detail.stringValue = label
         history.action.title = micItem.title
         history.test.isEnabled = activity != "off"

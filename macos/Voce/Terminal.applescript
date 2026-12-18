@@ -15,6 +15,7 @@ end allTTYs
 
 on run argv
     set launcher to quoted form of (item 1 of argv)
+    if (count of argv) > 2 then set launcher to launcher & " " & quoted form of (item 3 of argv)
     set driver to quoted form of "/Applications/CuaDriver.app/Contents/MacOS/cua-driver"
     set sock to quoted form of (item 2 of argv)
     tell application "Terminal"
