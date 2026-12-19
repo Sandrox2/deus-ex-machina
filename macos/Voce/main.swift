@@ -70,27 +70,23 @@ import ServiceManagement
     let anywayItem = NSMenuItem(title: "Ascolta comunque", action: #selector(listenAnyway), keyEquivalent: "")
     let infoItem = NSMenuItem(title: "Connessione…", action: nil, keyEquivalent: "")
     let startup = NSMenuItem(title: "Nuova sessione di Claude a voce", action: #selector(startAssistant), keyEquivalent: "n")
-    let dictationItem = NSMenuItem(title: "Dettatura: tieni ⌃, o due tocchi per lasciarla aperta", action: #selector(toggleDictation), keyEquivalent: "")
+    let dictationItem = NSMenuItem(title: "Dettatura · tieni ⌃ o due tocchi", action: #selector(toggleDictation), keyEquivalent: "")
     let loginItem = NSMenuItem(title: "Apri Voce all’avvio del Mac", action: #selector(toggleLogin), keyEquivalent: "")
     // Which engine transcribes depends on the language: fixed Italian or English waits about half a second for a model
     // that accepts a language, Automatic is Parakeet alone in a tenth of a second. The ears own the choice.
-    static let languageNames = ["auto": "Automatica", "it": "Italiano", "en": "English"]
+    static let languageNames = ["auto": "automatico", "it": "italiano", "en": "inglese"]
+    static let engineNames = ["parakeet": "Parakeet", "whisper": "Whisper", "elevenlabs": "ElevenLabs",
+                              "openai": "OpenAI", "groq": "Groq"]
     var engines: [String: String] = [:]
-    let languageNote = NSMenuItem(title: "La dettatura usa sempre Parakeet, su questo Mac", action: nil, keyEquivalent: "")
-    // Each row says who transcribes that choice and where: «Automatica · Parakeet, su questo Mac».
+    let languageNote = NSMenuItem(title: "Dettatura: sempre Parakeet · locale", action: nil, keyEquivalent: "")
+    // Engine, where it runs, language: «Parakeet · locale · automatico», «ElevenLabs · cloud · italiano».
     func languageTitle(_ code: String) -> String {
-        let name = Self.languageNames[code] ?? code
-        switch engines[code] {
-        case "parakeet": return name + " · Parakeet, su questo Mac (la più veloce)"
-        case "whisper": return name + " · Whisper, su questo Mac"
-        case "elevenlabs": return name + " · ElevenLabs, nel cloud"
-        case "openai": return name + " · OpenAI, nel cloud"
-        case "groq": return name + " · Groq, nel cloud"
-        case let other?: return name + " · " + other
-        case nil: return name
-        }
+        let language = Self.languageNames[code] ?? code
+        guard let engine = engines[code] else { return language.prefix(1).uppercased() + language.dropFirst() }
+        let place = engine == "parakeet" || engine == "whisper" ? "locale" : "cloud"
+        return "\(Self.engineNames[engine] ?? engine) · \(place) · \(language)"
     }
-    let languageItems: [(String, NSMenuItem)] = [("auto", "Automatica"), ("it", "Italiano"), ("en", "English")].map {
+    let languageItems: [(String, NSMenuItem)] = [("auto", "Automatico"), ("it", "Italiano"), ("en", "Inglese")].map {
         let row = NSMenuItem(title: $0.1, action: #selector(chooseLanguage(_:)), keyEquivalent: "")
         row.representedObject = $0.0
         return ($0.0, row)
@@ -159,7 +155,7 @@ import ServiceManagement
         languageMenu.addItem(.separator())
         languageNote.isEnabled = false
         languageMenu.addItem(languageNote)
-        let languageRow = NSMenuItem(title: "Lingua e trascrizione della conversazione", action: nil, keyEquivalent: "")
+        let languageRow = NSMenuItem(title: "Trascrizione", action: nil, keyEquivalent: "")
         languageRow.submenu = languageMenu
         menu.addItem(languageRow)
         let keys = NSMenuItem(title: shortcut?.registered == true ? "Scorciatoia    ⌃⌥Spazio" : "⌃⌥Spazio non disponibile", action: nil, keyEquivalent: "")
