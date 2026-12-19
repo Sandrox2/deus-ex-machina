@@ -9,6 +9,9 @@ cp macos/Voce/Info.plist "$app/Contents/Info.plist"
 revision=$(git rev-parse HEAD)
 if [[ -n $(git status --porcelain --untracked-files=normal) ]]; then revision="dev-$revision"; fi
 plutil -insert GitCommit -string "$revision" "$app/Contents/Info.plist"
+# Where this checkout lives on this Mac: the app starts the transcription service from here when no Claude
+# session has done it (dictation works without one). Written at build time, never committed.
+plutil -insert SourceRoot -string "$PWD" "$app/Contents/Info.plist"
 cp macos/Voce/Avvia-Claude.command macos/Voce/Terminal.applescript "$app/Contents/Resources/"
 mkdir -p "$work/Voce.iconset"
 swift -module-cache-path "$PWD/build/Modules" scripts/icon.swift "$work/Voce.iconset"

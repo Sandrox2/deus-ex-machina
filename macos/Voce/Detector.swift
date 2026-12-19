@@ -5,6 +5,7 @@ struct Detector {
     enum Event {
         case begin(interrupting: Bool)
         case partial([Float])
+        case pause([Float])     // a partial sent as a pause begins: a whole short command may already be there
         case end([Float])
     }
     private var head = [Float]()
@@ -53,7 +54,7 @@ struct Detector {
             (audio.count >= next || (audio.count >= 10240 && silence >= 3)) {
             next = audio.count + 6400
             sentPause = silence >= 3
-            return [.partial(audio)]
+            return [sentPause ? .pause(audio) : .partial(audio)]
         }
         return []
     }

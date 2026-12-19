@@ -60,13 +60,14 @@ precondition(c.update(server: true, ears: true, pid: 22) && !c.wantsMic)        
 print("OK: trusted navigation, explicit restart, different session, pause during startup, pause during a call")
 import AVFoundation
 var detector = Detector()
-var starts = 0, ends = 0, partials = 0
+var starts = 0, ends = 0, partials = 0, pauses = 0
 for n in 0..<115 {
     let events = detector.push([Float](repeating: (20..<80).contains(n) ? 0.045 : 0, count:320), output:false)
     for e in events {
         switch e {
         case .begin: starts += 1
         case .partial: partials += 1
+        case .pause: pauses += 1
         case .end(let audio):
             precondition(audio.count >= 19200)
             ends += 1
@@ -74,7 +75,7 @@ for n in 0..<115 {
         }
     }
 }
-precondition(starts == 1 && ends == 1 && partials > 0)
+precondition(starts == 1 && ends == 1 && partials > 0 && pauses == 1)   // one partial is marked as the pause begins
 precondition(!Detector.echo("No, aspetta", "No, aspetta"))
 precondition(Detector.echo("Ti sento forte e chiaro", "Sì, ti sento forte e chiaro"))
 let input = AVAudioFormat(standardFormatWithSampleRate:44100,channels:1)!
@@ -111,3 +112,23 @@ MainActor.assumeIsolated {
     precondition(values[0] == 0 && values[1] > 0.999 && values[2] == -1)
 }
 print("OK: 44.1 kHz to 16 kHz, speech boundaries, interruption, PCM playback conversion")
+// Dictation key: left Control held alone. Key code 59, device bit 0x1, generic Control bit 0x40000.
+let control: UInt64 = 0x40001
+var hold = KeyHold("leftControl")!
+precondition(hold.modifier(59, flags: control, at: 10) == .begin && hold.holding)
+precondition(hold.modifier(59, flags: 0, at: 10.8) == .end && !hold.holding)            // held and released: dictate
+precondition(hold.modifier(59, flags: control, at: 20) == .begin)
+precondition(hold.modifier(59, flags: 0, at: 20.1) == .cancel)                          // a tap is not a hold
+precondition(hold.modifier(59, flags: control, at: 30) == .begin)
+precondition(hold.other() == .cancel && hold.other() == nil)                            // Control-C, Control-click
+precondition(hold.modifier(59, flags: 0, at: 31) == nil)                                // its release means nothing now
+precondition(hold.modifier(59, flags: control, at: 40) == .begin)
+precondition(hold.modifier(58, flags: control | 0x80020, at: 40.05) == .cancel)         // Control-Option-Space
+precondition(hold.modifier(59, flags: 0x80020, at: 40.5) == nil)
+precondition(hold.modifier(59, flags: control | 0x100008, at: 50) == nil)               // Command was already down
+precondition(hold.modifier(62, flags: 0x42000, at: 60) == nil)                          // right Control is another key
+precondition(KeyHold("none") == nil && KeyHold("rightOption")!.code == 61)
+var escape = DoubleEscape()
+precondition(!escape.press(at: 1) && escape.press(at: 1.6))
+precondition(!escape.press(at: 1.9) && !escape.press(at: 3.5) && escape.press(at: 4.2))  // the third starts a new pair
+print("OK: dictation key held alone, tap, shortcut, other modifiers, double Escape")

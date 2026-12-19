@@ -1,5 +1,6 @@
 import Cocoa
 import AVFoundation
+import ServiceManagement
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     var capsule: Capsule!
@@ -53,7 +54,13 @@ import AVFoundation
     var checking = false
     var failures = 0
     var launchAfter = Date.distantPast
-    var launchWhenOffline = true
+    // The app stays open to dictate: starting it does not open a Claude session. The switch, the shortcut and
+    // the menu do.
+    var launchWhenOffline = false
+    let dictation = Dictation()
+    var dictating: String?
+    // The switch looks on only when it is asking for a conversation, not merely because the app is open.
+    var conversing: Bool { state.wantsMic && (state.reachable || waitingForLaunch || launchWhenOffline) }
     var waitingForLaunch = false
     var applied = false
     var activity = "off"
@@ -63,6 +70,8 @@ import AVFoundation
     let anywayItem = NSMenuItem(title: "Ascolta comunque", action: #selector(listenAnyway), keyEquivalent: "")
     let infoItem = NSMenuItem(title: "Connessione…", action: nil, keyEquivalent: "")
     let startup = NSMenuItem(title: "Nuova sessione di Claude a voce", action: #selector(startAssistant), keyEquivalent: "n")
+    let dictationItem = NSMenuItem(title: "Dettatura: tieni premuto ⌃", action: #selector(toggleDictation), keyEquivalent: "")
+    let loginItem = NSMenuItem(title: "Apri Voce all’avvio del Mac", action: #selector(toggleLogin), keyEquivalent: "")
     // Which engine transcribes depends on the language: fixed Italian or English waits about half a second for a model
     // that accepts a language, Automatic is Parakeet alone in a tenth of a second. The ears own the choice.
     let languageItems: [(String, NSMenuItem)] = [("it", "Italiano"), ("auto", "Automatica · più veloce"), ("en", "English")].map {
@@ -123,6 +132,11 @@ import AVFoundation
         handsItem.target = self
         handsItem.toolTip = "Blocco d’emergenza: senza la spunta Claude non può agire sul Mac, in nessuna sessione."
         menu.addItem(handsItem)
+        dictationItem.target = self
+        dictationItem.toolTip = "Senza una conversazione in ascolto: tieni premuto il tasto, parla, rilascia. Il testo viene scritto dove sta il cursore, trascritto su questo Mac."
+        menu.addItem(dictationItem)
+        loginItem.target = self
+        menu.addItem(loginItem)
         let languageMenu = NSMenu()
         languageMenu.autoenablesItems = false
         for (_, row) in languageItems { row.target = self; languageMenu.addItem(row) }
@@ -141,6 +155,7 @@ import AVFoundation
         item.menu = menu
         // The same menu with a right click on the capsule.
         capsule.contentView?.menu = menu
+        setUpDictation()
         render()
         check()
         let tick = Timer(timeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in self?.check() } }
@@ -171,7 +186,65 @@ import AVFoundation
     @objc func quit() { NSApp.terminate(nil) }
     @objc func sleeping() { requestMic(false) }
     // The switch: capsule, menu, window and Control-Option-Space. Voice only: listening and speech.
-    @objc func toggleMic() { requestMic(!state.wantsMic) }
+    @objc func toggleMic() { requestMic(!conversing) }
+
+    // Dictation: the key held alone, while no conversation is listening. `defaults write com.lemons.voce dictationKey`
+    // takes leftControl (default), rightControl, rightOption, leftOption, rightCommand, leftCommand, fn or none.
+    var dictationKey: String { UserDefaults.standard.string(forKey: "dictationKey") ?? "leftControl" }
+    func setUpDictation() {
+        dictation.allowed = { [weak self] in self?.conversation == nil && self?.applied == false }
+        dictation.onState = { [weak self] name, level in
+            guard let self, self.conversation == nil else { return }
+            self.dictating = name == "recording" ? "Dettatura" : name == "transcribing" ? "Trascrivo…" : nil
+            self.activity = name == "recording" ? "input" : name == "transcribing" ? "ready" : "off"
+            self.amplitude = level
+            self.render()
+        }
+        dictation.onText = { [weak self] text in
+            self?.notice = nil
+            self?.history.line("Dettato", text)
+            self?.capsule.caption(text, final: true)
+        }
+        dictation.onNotice = { [weak self] message in
+            Trace.write("notice: " + message.prefix(40))
+            self?.notice = message
+            self?.render()
+        }
+        dictation.onDoubleEscape = { [weak self] in self?.halt() }
+        dictation.use(key: dictationKey)
+        dictation.listen()
+        if !UserDefaults.standard.bool(forKey: "loginAsked") {
+            UserDefaults.standard.set(true, forKey: "loginAsked")
+            setLogin(true)
+        }
+    }
+    @objc func toggleDictation() {
+        UserDefaults.standard.set(dictation.enabled ? "none" : "leftControl", forKey: "dictationKey")
+        dictation.use(key: dictationKey)
+        if dictation.enabled { dictation.listen() }
+        render()
+    }
+    var opensAtLogin: Bool {
+        if #available(macOS 13.0, *) { return SMAppService.mainApp.status == .enabled }
+        return false
+    }
+    func setLogin(_ on: Bool) {
+        guard #available(macOS 13.0, *) else { return }
+        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
+        catch { Trace.write("login item not changed") }
+    }
+    @objc func toggleLogin() { setLogin(!opensAtLogin); render() }
+
+    // Escape twice while a conversation is on: the voice stops, the phrase is dropped, Claude is told to stop and
+    // Mani are switched off until the user switches them back on from the menu.
+    func halt() {
+        guard let conversation else { return }
+        Trace.write("stopped with Escape twice")
+        conversation.halt()
+        hands(false)
+        notice = "Fermato. Mani spente: riaccendile dal menu"
+        render()
+    }
     @objc func listenAnyway() {
         guard state.wantsMic && state.blocked else { return }
         Trace.write("listening during a call on request")
@@ -231,6 +304,7 @@ import AVFoundation
                 if who == "Tu" { self?.capsule.caption(text, final: true) }
             }
             c.onPartial = { [weak self] in self?.capsule.caption($0, final: false) }
+            c.onTarget = { [weak self] in self?.capsule.caption("▸ " + $0, final: true, accent: true) }
             c.onDevice = { [weak self] in self?.capsule.caption($0, final: true) }
             c.onError = { [weak self] message in
                 Trace.write("notice: " + message)
@@ -299,6 +373,10 @@ import AVFoundation
             modelFailed = s?["errore"] as? Bool == true
             if let chosen = s?["lingua"] as? String { language = chosen }
             languages = s?["lingue"] as? [String] ?? []
+            // Dictation needs Parakeet even when no Claude session has started it.
+            if s == nil && dictation.enabled { Ears.start() }
+            if dictation.enabled { dictation.listen() }
+            if notice == Dictation.trustNotice && dictation.ready { notice = nil }
             failures = online ? 0 : failures + 1
             let handover = q?["passaggio"] as? Bool == true
             if handover && state.assistant != nil && (q?["claude"] as? Int) != state.assistant { Trace.write("voice moved to another session") }
@@ -410,7 +488,13 @@ import AVFoundation
     }
 
     var label: String {
+        if let dictating { return dictating }
         if let notice { return notice }
+        if !state.reachable && !conversing {
+            if !dictation.enabled { return "Nessuna sessione" }
+            if !dictation.ready { return Dictation.trustNotice }
+            return state.earsReady ? "Tieni ⌃ per dettare" : "In attesa di Parakeet"
+        }
         if !state.reachable { return failures < 2 ? "Connessione…" : "In attesa di Claude Code" }
         if modelFailed { return "Parakeet non caricato. Chiedi a Claude di richiamare voce_apri." }
         if !state.earsReady { return "In attesa di Parakeet" }
@@ -437,18 +521,20 @@ import AVFoundation
             try? FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
             try? status.write(to: dir.appendingPathComponent("status.txt"),atomically:true,encoding:.utf8)
         }
-        capsule.update(label, activity: activity, wantsMic: state.wantsMic, level: amplitude)
+        capsule.update(label, activity: activity, wantsMic: conversing, level: amplitude)
         let symbol = activity == "off" ? "mic.slash.fill" : activity == "output" ? "speaker.wave.2.fill" : "waveform"
         item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         item.button?.toolTip = label
         infoItem.title = label
-        micItem.title = state.wantsMic ? "Spegni Voce" : "Accendi Voce"
+        micItem.title = conversing ? "Spegni Voce" : "Accendi Voce"
         handsItem.state = handsOn ? .on : .off
+        dictationItem.state = dictation.enabled ? .on : .off
+        loginItem.state = opensAtLogin ? .on : .off
         for (code, row) in languageItems {
             row.state = code == language ? .on : .off
             row.isEnabled = languages.contains(code)
         }
-        micItem.state = state.wantsMic ? .on : .off
+        micItem.state = conversing ? .on : .off
         anywayItem.isHidden = !(state.wantsMic && state.blocked)
         anywayItem.title = caller.isEmpty ? "Ascolta comunque" : "Ascolta comunque (microfono usato da \(caller))"
         startup.isEnabled = Date() >= freshAfter && !(waitingForLaunch && !state.reachable)

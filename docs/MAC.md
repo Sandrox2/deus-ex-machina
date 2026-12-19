@@ -24,7 +24,7 @@ The installer accepts only a clean main branch that matches GitHub. It builds an
 
 ## First conversation
 
-1. Open **Voce.app**. A running voice server is reused. Otherwise Voce requests a fresh tab in the current Terminal window and starts Claude Code there. If there is no Terminal window it opens one. The launcher checks the new tab before running a command. It uses the running Cua Driver, or System Events if the driver is unavailable. macOS may require Automation or Accessibility permission.
+1. Open **Voce.app**. A running voice server is reused. With none, Voce waits and offers dictation (see below): it no longer opens a session by being started. Turn the switch on, press **Control + Option + Space** or choose *Nuova sessione di Claude a voce*, and Voce requests a fresh tab in the current Terminal window and starts Claude Code there. If there is no Terminal window it opens one. The launcher checks the new tab before running a command. It uses the running Cua Driver, or System Events if the driver is unavailable. macOS may require Automation or Accessibility permission.
 2. Allow microphone access when prompted. Listening starts automatically once the local services are available. The chat window can stay closed.
 3. Speak in Italian. The capsule shows microphone activity in orange and Claude speaking in purple. Click the conversation bubble for the transcript or use **Prova audio** to test speech playback.
 4. Use the switch in the capsule, the menu or **Control + Option + Space** to turn voice on and off: off stops listening and speech at once. Closing the transcript leaves the switch unchanged. A fresh launch starts switched on. Mani does not depend on it: a Claude session can work on the Mac with voice off. *Mani: controllo del Mac* in the menu is its own emergency stop. Unticked, the Mani bridge refuses every action in every session until you tick it again, and no session is disconnected.
@@ -35,12 +35,26 @@ The installer accepts only a clean main branch that matches GitHub. It builds an
 9. An answer that arrives while someone is talking waits for the next pause instead of being dropped. Click the bars to silence Voce while it speaks.
 10. Voice is not tied to the session Voce opened. Say or type «voce» in any Claude Code session, including one already at work, and it moves there with the microphone still on. With a session already open Voce waits for that instead of opening another one. *Nuova sessione di Claude a voce* (**⌘N** in the menu, also with a right click on the capsule) always opens Claude Code in a fresh Terminal tab and moves voice there, even when another session holds it.
 
+## Dictation without a session
+
+Voce can stay open all day (*Apri Voce all’avvio del Mac* in the menu, on after the first launch of 0.6). While no conversation is listening, hold **left Control**, speak, release: the words are written where the cursor is, in any app.
+
+1. Transcription is local: Parakeet, through the `/detta` address of the same speech service. The text is not logged and reaches no Claude session. If no session has started the service, Voce starts it.
+2. Recording begins with the press, so the first word is kept. After 0.3 s of holding a short sound plays and the capsule shows **Dettatura**. A shorter tap, another key, another modifier or a mouse button while Control is down cancels: Control-C, Control-click and Control-Option-Space behave as always and nothing beeps.
+3. The text is pasted through the clipboard with Command-V. What was on the clipboard returns 1.5 s later, unless you copied something else meanwhile. The entry is marked transient for clipboard managers. In a protected field (a password) nothing is pasted and the text stays on the clipboard.
+4. macOS asks once for **Accessibility** (System Settings › Privacy & Security). Voce needs it to notice the key and to paste. Until it is granted the capsule says so.
+5. *Dettatura: tieni premuto ⌃* in the menu switches it off. Another key: `defaults write com.lemons.voce dictationKey rightOption` (also `rightControl`, `leftOption`, `rightCommand`, `leftCommand`, `fn`, `none`), then reopen Voce.
+
+During a conversation the same permission gives **Escape twice** within a second: the voice stops, the phrase being said is dropped, Claude is told to stop and Mani are switched off until you switch them back on from the menu.
+
 ## Recovery
 
 - **In attesa di Claude Code** — Check that Claude Code is running and that the Voce MCP server is connected. Choose *Nuova sessione di Claude a voce* from the menu to try again.
 - **Errore Parakeet** — The model failed to load. Ask Claude to call `voce_apri` again. The service retries the failed model load once per request.
 - **Parakeet…** — The speech service is unavailable or still loading. Ask Claude to call `voce_apri` again to start the service if it is down.
 - **Microfono non disponibile** — Every attempt to open the input failed. `~/Library/Caches/com.lemons.voce/audio.log` lists the formats, device changes and error codes, never speech or text.
+- **Dettatura: consenti Voce…** — Add Voce under System Settings › Privacy & Security › Accessibility. Dictation and Escape twice start as soon as it is granted.
+- **Parakeet non risponde** (dictation) — The speech service is down or still loading. Voce restarts it within half a minute; `data/voce_stt.log` says why it stopped.
 - **Riconnetti** — Restarts the audio connection. The app preserves a deliberate pause. A detected change of Claude session or system sleep switches listening off.
 - **Esci da Voce** — Quits the client. Claude Code and its services have their own lifecycle.
 

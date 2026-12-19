@@ -1,0 +1,307 @@
+import AVFoundation
+import Carbon.HIToolbox
+import Cocoa
+
+// Keyboard and mouse-button events, heard without taking them from anyone: a listen-only tap.
+// macOS allows it to an app trusted for Accessibility, the same permission that lets Voce paste.
+final class Keys {
+    var onModifier: ((UInt16, UInt64) -> Void)?
+    var onKey: ((UInt16) -> Void)?
+    var onMouse: (() -> Void)?
+    private var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+    var running: Bool { tap != nil }
+
+    func start() -> Bool {
+        if tap != nil { return true }
+        let kinds: [CGEventType] = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let mask = kinds.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
+        guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+                                           eventsOfInterest: mask, callback: { _, type, event, user in
+            if let user { Unmanaged<Keys>.fromOpaque(user).takeUnretainedValue().receive(type, event) }
+            return Unmanaged.passUnretained(event)
+        }, userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return false }
+        let loop = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), loop, .commonModes)
+        CGEvent.tapEnable(tap: port, enable: true)
+        tap = port
+        source = loop
+        return true
+    }
+
+    func stop() {
+        if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        tap = nil
+        source = nil
+    }
+
+    private func receive(_ type: CGEventType, _ event: CGEvent) {
+        switch type {
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+        case .flagsChanged:
+            onModifier?(UInt16(event.getIntegerValueField(.keyboardEventKeycode)), event.flags.rawValue)
+        case .keyDown:
+            // The paste Voce posts itself is not the user pressing a key.
+            if event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) {
+                onKey?(UInt16(event.getIntegerValueField(.keyboardEventKeycode)))
+            }
+        default:
+            onMouse?()
+        }
+    }
+}
+
+// The microphone from a key press to its release, as 16 kHz mono. No echo cancellation and no player:
+// nothing is speaking while the user dictates.
+final class Recorder {
+    private var engine = AVAudioEngine()
+    private let lock = NSLock()
+    private var samples = [Float]()
+    private var peak: Float = 0
+
+    func start() throws {
+        engine = AVAudioEngine()
+        let input = engine.inputNode
+        guard let converter = InputConverter(input.outputFormat(forBus: 0)) else { throw Audio.AudioError.noInput }
+        lock.lock(); samples.removeAll(keepingCapacity: true); peak = 0; lock.unlock()
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+            let chunk = converter.convert(buffer)
+            guard let self, !chunk.isEmpty else { return }
+            let rms = sqrt(chunk.reduce(Float.zero) { $0 + $1 * $1 } / Float(chunk.count))
+            self.lock.lock()
+            self.samples.append(contentsOf: chunk)
+            self.peak = rms
+            self.lock.unlock()
+        }
+        engine.prepare()
+        try engine.start()
+    }
+
+    var level: Double {
+        lock.lock(); defer { lock.unlock() }
+        return min(1, Double(peak) * 10)
+    }
+
+    func stop() -> [Float] {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        lock.lock(); defer { lock.unlock() }
+        return samples
+    }
+}
+
+// Text goes where the cursor is through the clipboard and Command-V: immediate at any length and accepted
+// everywhere. What was on the clipboard comes back once the front app has had time to paste.
+enum Paste {
+    static let restoreAfter: TimeInterval = 1.5   // browsers and Electron apps read the clipboard late
+
+    // False when the text could only be left on the clipboard.
+    static func insert(_ text: String) -> Bool {
+        let board = NSPasteboard.general
+        guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else {
+            board.clearContents()
+            board.setString(text, forType: .string)
+            return false
+        }
+        let saved: [[(NSPasteboard.PasteboardType, Data)]] = (board.pasteboardItems ?? []).map { item in
+            item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
+        }
+        board.clearContents()
+        board.setString(text, forType: .string)
+        // Clipboard managers skip an entry marked as transient.
+        board.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        let ours = board.changeCount
+        let source = CGEventSource(stateID: .combinedSessionState)
+        for down in [true, false] {
+            let key = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: down)
+            key?.flags = .maskCommand
+            key?.post(tap: .cghidEventTap)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + restoreAfter) {
+            // Someone copied something meanwhile: that is theirs now.
+            guard board.changeCount == ours else { return }
+            board.clearContents()
+            let items: [NSPasteboardItem] = saved.map { entries in
+                let item = NSPasteboardItem()
+                for (type, data) in entries { item.setData(data, forType: type) }
+                return item
+            }
+            if !items.isEmpty { board.writeObjects(items) }
+        }
+        return true
+    }
+}
+
+// Hold the key, speak, release: the words are written where the cursor is. Transcription is local (Parakeet,
+// the /detta address of the ears) and the text is neither logged nor sent to a Claude session.
+@MainActor final class Dictation {
+    static let trustNotice = "Dettatura: consenti Voce in Impostazioni › Privacy e sicurezza › Accessibilità"
+    var allowed: () -> Bool = { true }
+    var onState: ((String, Double) -> Void)?      // "recording", "transcribing", "off"
+    var onText: ((String) -> Void)?
+    var onNotice: ((String) -> Void)?
+    var onDoubleEscape: (() -> Void)?
+    private var hold: KeyHold?
+    private var escape = DoubleEscape()
+    private let keys = Keys()
+    private let recorder = Recorder()
+    private var recording = false
+    private var cue: DispatchWorkItem?
+    private var meter: Timer?
+    private var asked = false
+    private let network: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.connectionProxyDictionary = [:]
+        c.timeoutIntervalForRequest = 60
+        return URLSession(configuration: c)
+    }()
+    private let sound: NSSound? = {
+        let s = NSSound(named: "Pop")
+        s?.volume = 0.3
+        return s
+    }()
+    var ready: Bool { keys.running }
+    var enabled: Bool { hold != nil }
+
+    init() {
+        keys.onModifier = { [weak self] code, flags in MainActor.assumeIsolated { self?.modifier(code, flags) } }
+        keys.onKey = { [weak self] code in MainActor.assumeIsolated { self?.key(code) } }
+        keys.onMouse = { [weak self] in MainActor.assumeIsolated { self?.handle(self?.hold?.other()) } }
+    }
+
+    // "none" switches dictation off. Escape twice keeps working either way.
+    func use(key name: String) {
+        cancel()
+        hold = KeyHold(name)
+    }
+
+    // Called at launch and on every check until macOS lets the tap in. Asks for the permission once.
+    func listen() {
+        guard !keys.running else { return }
+        if keys.start() { return }
+        guard !asked else { return }
+        asked = true
+        let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        if AXIsProcessTrustedWithOptions(prompt) { _ = CGRequestListenEventAccess() }
+    }
+
+    private func modifier(_ code: UInt16, _ flags: UInt64) {
+        handle(hold?.modifier(code, flags: flags, at: ProcessInfo.processInfo.systemUptime))
+    }
+
+    private func key(_ code: UInt16) {
+        handle(hold?.other())
+        if code == UInt16(kVK_Escape), escape.press(at: ProcessInfo.processInfo.systemUptime) { onDoubleEscape?() }
+    }
+
+    private func handle(_ event: KeyHold.Event?) {
+        switch event {
+        case .begin: begin()
+        case .end: end()
+        case .cancel: cancel()
+        case .none: break
+        }
+    }
+
+    // Recording starts with the press, so the first word is not lost. The sound and the capsule wait for the
+    // threshold: a Control-C must not beep.
+    private func begin() {
+        guard allowed(), !recording, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                AVCaptureDevice.requestAccess(for: .audio) { _ in }
+            }
+            return
+        }
+        do { try recorder.start() } catch {
+            onNotice?("Microfono non disponibile per la dettatura")
+            return
+        }
+        recording = true
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.recording else { return }
+            self.sound?.stop()
+            self.sound?.play()
+            self.onState?("recording", 0)
+            let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { if let self, self.recording { self.onState?("recording", self.recorder.level) } }
+            }
+            self.meter = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        cue = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (hold?.threshold ?? 0.3), execute: work)
+    }
+
+    func cancel() {
+        cue?.cancel()
+        meter?.invalidate()
+        guard recording else { return }
+        recording = false
+        _ = recorder.stop()
+        onState?("off", 0)
+    }
+
+    private func end() {
+        cue?.cancel()
+        meter?.invalidate()
+        guard recording else { return }
+        recording = false
+        let samples = recorder.stop()
+        guard samples.count >= 4800 else { onState?("off", 0); return }
+        onState?("transcribing", 0)
+        Task { @MainActor in
+            defer { onState?("off", 0) }
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:8771/detta")!)
+            request.httpMethod = "POST"
+            request.setValue("http://127.0.0.1:18770", forHTTPHeaderField: "Origin")
+            request.httpBody = samples.withUnsafeBytes { Data($0) }
+            guard let (body, response) = try? await network.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let value = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+                onNotice?("Dettatura: Parakeet non risponde")
+                return
+            }
+            guard var text = value["testo"] as? String, !text.isEmpty else { return }
+            // The next sentence starts after a space, as when typing.
+            if let last = text.last, last.isPunctuation { text += " " }
+            let pasted = Paste.insert(text)
+            onText?(text)
+            if !pasted { onNotice?(AXIsProcessTrusted() ? "Campo protetto: il testo è negli appunti" : Self.trustNotice) }
+        }
+    }
+}
+
+// Parakeet without a Claude session: the app starts the ears itself, the same process voce_apri starts.
+enum Ears {
+    private static var tried = Date.distantPast
+
+    static func start() {
+        guard Date().timeIntervalSince(tried) > 30,
+              let root = Bundle.main.object(forInfoDictionaryKey: "SourceRoot") as? String else { return }
+        tried = Date()
+        let home = NSHomeDirectory()
+        let folder = root + "/src/ears"
+        guard FileManager.default.fileExists(atPath: folder + "/voce_stt.py"),
+              let uv = [home + "/.local/bin/uv", "/opt/homebrew/bin/uv", "/usr/local/bin/uv"]
+                  .first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return }
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: uv)
+        task.arguments = ["run", "--quiet", "--script", folder + "/voce_stt.py"]
+        task.currentDirectoryURL = URL(fileURLWithPath: folder)
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        task.environment = environment
+        task.standardInput = FileHandle.nullDevice
+        let log = root + "/data/voce_stt.log"
+        try? FileManager.default.createDirectory(atPath: root + "/data", withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: log) { FileManager.default.createFile(atPath: log, contents: nil) }
+        if let handle = FileHandle(forWritingAtPath: log) {
+            handle.seekToEndOfFile()
+            task.standardOutput = handle
+            task.standardError = handle
+        }
+        do { try task.run(); Trace.write("ears started by the app") } catch { Trace.write("ears not started") }
+    }
+}

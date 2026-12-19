@@ -91,6 +91,7 @@ final class Capsule: NSPanel {
     var hush: (() -> Void)?
     private var heading = ""
     private var caption: String?
+    private var accent = false
     private var captionEnds = Date.distantPast
     private static let narrow: CGFloat = 110
     override var canBecomeKey: Bool { false }
@@ -148,19 +149,23 @@ final class Capsule: NSPanel {
         setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.midX-frame.width/2, y: screen.visibleFrame.maxY-8))
     }
     // What Voce understood, while you speak and for a moment after. An empty text clears it.
-    func caption(_ heard: String, final: Bool) {
+    // accent: not what was heard but what is being acted on, in the colour of the capsule.
+    func caption(_ heard: String, final: Bool, accent: Bool = false) {
         caption = heard.isEmpty ? nil : heard
+        self.accent = accent && caption != nil
         captionEnds = Date().addingTimeInterval(final ? 2.5 : 6)
         layoutText()
     }
     private func layoutText() {
-        if caption != nil && Date() > captionEnds { caption = nil }
+        if caption != nil && Date() > captionEnds { caption = nil; accent = false }
         let shown = caption ?? heading
         let font = NSFont.systemFont(ofSize: 13.5, weight: caption == nil ? .medium : .regular)
-        if text.stringValue != shown || text.font != font {
+        let color = caption == nil ? NSColor.white : accent ? NSColor(srgbRed: 1, green: 0.53, blue: 0.23, alpha: 1)
+            : NSColor.white.withAlphaComponent(0.86)
+        if text.stringValue != shown || text.font != font || text.textColor != color {
             text.stringValue = shown
             text.font = font
-            text.textColor = caption == nil ? .white : NSColor.white.withAlphaComponent(0.86)
+            text.textColor = color
             // A long sentence keeps its latest words in view.
             text.lineBreakMode = caption == nil ? .byTruncatingTail : .byTruncatingHead
         }

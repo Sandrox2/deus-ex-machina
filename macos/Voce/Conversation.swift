@@ -21,6 +21,7 @@ import AVFoundation
     var onError: ((String) -> Void)?
     var onReady: (() -> Void)?
     var onPartial: ((String) -> Void)?
+    var onTarget: ((String) -> Void)?    // what a command is acting on, said before the phrase is over
     var onDevice: ((String) -> Void)?
     private var lastSignal = Date()
     // Buffers keep arriving but every sample is zero: the input is dead even though the engine runs.
@@ -76,6 +77,8 @@ import AVFoundation
                     if talking { audio.silence() }
                 case .partial(let samples):
                     if partial == nil && !interrupted && delivery == nil { prepare(samples, turn) }
+                case .pause(let samples):
+                    if partial == nil && !interrupted && delivery == nil { prepare(samples, turn, pause: true) }
                 case .end(let samples):
                     finish(samples, turn, interrupted)
                 }
@@ -99,11 +102,14 @@ import AVFoundation
         else { throw Audio.AudioError.badResponse }
         return result
     }
-    private func prepare(_ samples:[Float], _ id:String) {
+    private func prepare(_ samples:[Float], _ id:String, pause:Bool = false) {
         partial = Task {
             defer { if id == turn { partial = nil } }
-            guard let value = try? await post("live/\(id)/parziale",data:samples.withUnsafeBytes { Data($0) }),
-                  id == turn, detector.speaking else { return }
+            guard let value = try? await post("live/\(id)/\(pause ? "pausa" : "parziale")",data:samples.withUnsafeBytes { Data($0) }),
+                  id == turn else { return }
+            // The first command of the phrase has already run: show it even if the phrase has just ended.
+            if let target = value["bersaglio"] as? String, !target.isEmpty { onTarget?(target); return }
+            guard detector.speaking else { return }
             if let text = value["testo"] as? String, !text.isEmpty { onPartial?(text) }
             if let text = value["testo"] as? String, text.lowercased().contains("apri note") { detector.dictating = true }
             if let warning = value["avviso"] as? String { onError?(warning) }
@@ -128,6 +134,7 @@ import AVFoundation
                 guard let text = value["testo"] as? String, !text.isEmpty else { onPartial?(""); return }
                 if overlap && Detector.echo(text, reply) { onPartial?(""); return }
                 onLine?("Tu",text)
+                if let target = value["bersaglio"] as? String, !target.isEmpty { onTarget?(target) }
                 let packet = try JSONSerialization.data(withJSONObject:["testo":text])
                 if overlap {
                     value = try await post("comando",data:packet)
@@ -138,6 +145,20 @@ import AVFoundation
                 }
             } catch {
                 if running { onError?("Verifica la connessione vocale") }
+            }
+        }
+    }
+
+    // Escape twice: the reply stops, the phrase being said is dropped and Claude is told to stop.
+    func halt() {
+        audio.silence()
+        partial?.cancel()
+        partial = nil
+        let id = turn
+        Task {
+            if !id.isEmpty { _ = try? await post("live/\(id)/stop",data:Data()) }
+            if let packet = try? JSONSerialization.data(withJSONObject:["testo":"Fermati."]) {
+                _ = try? await post("richiesta",data:packet,voice:true)
             }
         }
     }
