@@ -69,7 +69,7 @@ function ascoltoLive(sessione, disponibile) {
       if (d.invio || (d.n < d.prossimo && !pausa) || d.pausaInviata) return;
       if (pausa) d.pausaInviata = true;
       d.prossimo = d.n + 6400;
-      d.invio = fetch(d.url + "parziale", { method: "POST", body: d.audio.slice(0, d.n) })
+      d.invio = fetch(d.url + (pausa ? "pausa" : "parziale"), { method: "POST", body: d.audio.slice(0, d.n) })
         .then(r => { if (!r.ok) throw Error(); return r.json(); })
         .then(esito => {
           if (d !== dettatura || sessione !== sessioneVoce) return;

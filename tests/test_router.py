@@ -56,6 +56,41 @@ class Router(unittest.TestCase):
             self.assertFalse(r.prova("Porta Safari in primo piano e apri YouTube", "8")["gestita"])
             self.action.assert_not_called()   # one uncertain command: nothing runs, Claude gets the whole phrase
 
+    def test_on_screen(self):
+        video = {"etichetta": "GPT-Live 1.2 is here", "ruolo": "link", "punti": 90, "visibile": True,
+                 "token": "s00000001:5", "pid": 412, "window_id": 7}
+        self.model.return_value = {"passi": [{"azione": "nessuna"}], "da": "jev"}
+        with patch.object(r.occhi, "a_schermo", return_value=[video]) as look, \
+             patch("voce_focus.mani", return_value={"ok": True}) as hand:
+            done = r.prova("Apri GPT Live 1.2", "20")
+            self.assertTrue(done["gestita"])                   # already on screen: pressed, not searched
+            self.assertEqual((done["azione"], json.loads(done["veloce"].split("s ", 1)[1])["via"]), ("schermo", "schermo"))
+            look.assert_called_once_with("GPT Live 1.2", sessione="voce-veloce")
+            hand.assert_called_once_with("click", pid=412, window_id=7, element_token="s00000001:5", session="voce-veloce")
+            hand.reset_mock()
+
+            look.return_value = [video, dict(video, etichetta="GPT Live 1.2 reaction", token="s00000001:9")]
+            self.assertFalse(r.prova("Apri GPT Live 1.2", "21")["gestita"])    # two candidates: Claude asks which
+            look.return_value = [dict(video, etichetta="Invia a GPT Live 1.2", punti=80)]
+            self.assertFalse(r.prova("Apri GPT Live 1.2", "22")["gestita"])    # a name that sends is never pressed here
+            look.return_value = []
+            self.assertFalse(r.prova("Apri GPT Live 1.2", "23")["gestita"])
+            hand.assert_not_called()
+
+            look.reset_mock()
+            look.return_value = [video]
+            self.model.return_value = OPEN                     # a known app wins over a look-alike on screen
+            self.assertTrue(r.prova("Apri Safari adesso", "24")["gestita"])
+            self.action.assert_called_once_with({"azione": "apri_app", "app": "safari"})
+            hand.assert_not_called()
+            look.reset_mock()
+            for phrase in ("Apri Safari", "Come va?", "No, non aprire GPT Live"):   # fixed rule, talk, correction: no read
+                r.prova(phrase, "25")
+            self.model.return_value = {"passi": [{"azione": "nessuna"}], "da": "jev"}
+            with patch.object(r, "MANI_SPENTE", r.Path(__file__)):               # hands switched off from the menu
+                self.assertFalse(r.prova("Apri GPT Live 1.2", "26")["gestita"])
+            look.assert_not_called()
+
     def test_local(self):
         r.anticipa("Apri Safari", "2")
         r.anticipa("Vai su YouTube", "2")

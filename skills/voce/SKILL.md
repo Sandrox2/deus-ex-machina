@@ -56,6 +56,7 @@ Ogni frase arriva con una riga `[Scena mentre parlava: …]`: app davanti, fines
 3. **Tutta la richiesta, non metà.** Una frase con due comandi è fatta quando la scena finale li mostra tutti e due.
 4. `voce_guarda(immagine=True)` aggiunge l'immagine della finestra davanti: solo per leggere o riconoscere qualcosa che l'elenco non dice. Per agire dentro una finestra restano gli strumenti di `mani`.
 5. Se la scena è «di N secondi fa», l'utente ha parlato mentre lavoravi: prima di agire su «questo» o «qui» guarda di nuovo.
+6. **«Apri X»: prima ciò che è già a schermo.** Quando la frase chiede di aprire, premere o raggiungere qualcosa per nome, la scena dice se è già lì: `a schermo per «X»: 1) link «…»`. Premi quello con `mani` (`get_window_state` con `query` su una parola del nome, poi `click` sul suo elemento) invece di cercarlo. Con più candidati plausibili chiedi quale, numerandoli («uno… due…»): «il secondo», «due» o una parola del titolo è la risposta. Si cerca (web, barra di ricerca del sito, Spotlight) solo se la scena dice `a schermo niente`, o se quella parte manca e uno sguardo con `query` non lo trova. Un candidato solo e certo lo preme già lo smistatore: allora arriva la riga «Eseguite sul Mac» e non c'è niente da rifare.
 
 ## Quando parlare
 

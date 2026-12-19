@@ -37,6 +37,7 @@ DEFAULT = {
     "trascrizione": "locale",  # motore delle lingue fissate: "locale" (Whisper) o "elevenlabs", "openai", "groq" (ears/cloud.py)
     "parakeet": True,          # false: niente Parakeet né MLX, anche «auto» passa dal motore qui sopra
     "seconda_lettura": True,   # con «auto» Whisper rilegge le frasi corte: meno errori, mezzo secondo in più
+    "anticipo": True,          # «Apri YouTube e…»: il primo comando parte mentre si dice il resto; false lo spegne
     "notion_pagine": {},     # titolo della pagina -> id di 32 caratteri (aperta con notion://)
     "sinonimi_pagine": {},   # titolo della pagina -> come la si chiama a voce (aiuta Jev e Gemini)
 }

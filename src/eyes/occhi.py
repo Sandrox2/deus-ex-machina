@@ -7,10 +7,13 @@ visibili. Serve anche a verificare un'azione appena fatta, con un solo sguardo.
 
 La scena va solo alla sessione di Claude dell'utente. Non entra nei registri su disco.
 """
+import difflib
 import json
+import re
 import subprocess
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -148,6 +151,138 @@ def descrivi(s):
     if altre:
         pezzi.append("altre finestre visibili " + ", ".join(altre))
     return "; ".join(pezzi)
+
+
+# --- «Apri X»: prima tra ciò che è già a schermo ---
+# «Apri GPT Live 1.2» con il video in pagina è stato cercato sul web invece di premere il link visibile.
+# Leggere la finestra davanti costa due decimi di secondo: si fa prima di cercare, e senza modello.
+CHIEDE = re.compile(
+    r"^(?:(?:ok|okay|allora|ora|adesso|dai|ehi|sì|si|poi|e)[,.\s]+)*"
+    r"(?:(?:apri(?:mi)?|clicca(?:mi)?(?:\s+su)?|premi|schiaccia|metti|fai\s+partire|riproduci|seleziona|scegli|mostrami)\s+|"
+    r"vai\s+(?:(?:all|sull)['’]\s*|(?:allo|alla|al|a|sullo|sulla|sul|su)\s+))"
+    r"(?:(?:(?:il|lo|la|i|gli|le|un|una|quel|quello|quella|questo|questa)\s+|l['’]\s*))?"
+    r"(?:(?:video|link|pulsante|bottone|tasto|scheda|pagina|canzone|brano|file|cartella|risultato|articolo|post)\s+"
+    r"(?:(?:di|del|della|su|sul|sulla|chiamat[oa]|intitolat[oa])\s+)?)?(.+?)[.!?\s]*$", re.I)
+CORTESE = re.compile(r"[,.\s]+(?:per favore|grazie|per piacere)[.!?\s]*$", re.I)
+VUOTE = {"il", "lo", "la", "i", "gli", "le", "un", "una", "mio", "mia", "miei", "mie", "tuo", "tua", "di", "del", "della"}
+RUOLI = {"AXLink": "link", "AXButton": "pulsante", "AXRadioButton": "scheda", "AXTab": "scheda",
+         "AXMenuItem": "voce di menu", "AXMenuButton": "menu", "AXCheckBox": "casella", "AXPopUpButton": "menu"}
+FRONTE = '''
+tell application "System Events"
+    set p to first application process whose frontmost is true
+    set t to ""
+    try
+        set t to name of front window of p
+    end try
+    return ((unix id of p) as text) & (character id 31) & t
+end tell'''
+
+
+def chiesto(frase):
+    """Il nome di ciò che l'utente chiede di aprire, premere o raggiungere; None se la frase non è di quel tipo."""
+    m = CHIEDE.match(CORTESE.sub("", " ".join(str(frase).split())))
+    # «vai sul mio profilo e aggiorna la pagina»: il nome finisce dove comincia il comando dopo.
+    nome = re.split(r"[,;:]\s|\s(?:e\s+poi|poi|e)\s", m[1], maxsplit=1)[0].strip(" ,.;:«»\"'") if m else ""
+    return nome if nome and len(nome.split()) <= 8 and any(len(p) >= 3 for p in _parole(nome)) else None
+
+
+def _parole(testo):
+    """Minuscolo, senza accenti né segni: «GPT-Live 1.2» e «gpt live 1 2» sono le stesse parole."""
+    piano = "".join(c for c in unicodedata.normalize("NFD", str(testo)) if unicodedata.category(c) != "Mn")
+    return re.sub(r"[^\w\s]|_", " ", piano.casefold()).split()
+
+
+def somiglia(nome, etichetta):
+    """Da 0 a 100. Contano le parole intere («play» non è «multiplayer»); una parola lunga può essere storpiata."""
+    n, e = _parole(nome), _parole(etichetta)
+    n = [p for p in n if p not in VUOTE] or n   # «il mio profilo» a schermo è «Profilo»
+    if not n or not e:
+        return 0
+    if n == e:
+        return 100
+    if e[:len(n)] == n:
+        return 90
+
+    def presente(p):
+        return p in e or (len(p) >= 5 and any(len(q) >= 5 and difflib.SequenceMatcher(None, p, q).ratio() >= 0.8
+                                                for q in e))
+    trovate = sum(presente(p) for p in n)
+    if trovate == len(n):
+        return 80
+    # Una parola su tre o più sentita male: il nome resta riconoscibile, ma non abbastanza per premere da soli.
+    return 60 if len(n) >= 3 and trovate == len(n) - 1 else 0
+
+
+def _finestra_davanti(sessione):
+    """La finestra che l'utente ha davanti, senza indovinare: se non è una sola e certa, nessuna."""
+    r = subprocess.run(["/usr/bin/osascript", "-e", FRONTE], capture_output=True, text=True, timeout=1.5)
+    pid, _, titolo = r.stdout.rstrip("\n").partition(SEP)
+    if r.returncode or not pid.isdigit():
+        return None
+    r = subprocess.run([CUA, "call", "--socket", str(SOCK), "list_windows",
+                        json.dumps({"pid": int(pid), "on_screen_only": True, "session": sessione})],
+                       capture_output=True, text=True, timeout=1.5)
+    finestre = [w for w in json.loads(r.stdout).get("windows", [])
+                if w.get("layer") == 0 and w.get("on_current_space") is not False]
+    stesse = [w for w in finestre if titolo and w.get("title") == titolo]
+    scelta = stesse if len(stesse) == 1 else finestre
+    if len(scelta) != 1 or "Voce · Claude" in str(scelta[0].get("title")):
+        return None  # la pagina del microfono non è mai una destinazione
+    return scelta[0]
+
+
+def a_schermo(nome, sessione="occhi", limite=4):
+    """Gli elementi premibili della finestra davanti che portano quel nome, dal più somigliante.
+    Chi poi preme deve usare la stessa sessione: il riferimento all'elemento vale lì."""
+    w = _finestra_davanti(sessione)
+    if not w:
+        return []
+    r = subprocess.run([CUA, "call", "--socket", str(SOCK), "get_window_state",
+                        json.dumps({"pid": w["pid"], "window_id": w["window_id"], "session": sessione,
+                                    "include_screenshot": False, "tree_format": "elements", "max_elements": 600})],
+                       capture_output=True, text=True, timeout=2.5)
+    stato = json.loads(r.stdout)
+    if "elements" not in stato:
+        raise ValueError(stato.get("code") or "finestra non letta")  # non letta non vuol dire «a schermo niente»
+    bordo = w.get("bounds") or {}
+    trovati = {}
+    for e in stato["elements"]:
+        etichetta = " ".join(str(e.get("label") or "").split())
+        if not etichetta or "AXPress" not in (e.get("actions") or []) or e.get("enabled") is False:
+            continue
+        punti = somiglia(nome, etichetta)
+        if not punti:
+            continue
+        f = e.get("frame") or {}
+        cx, cy = f.get("x", 0) + f.get("w", 0) / 2, f.get("y", 0) + f.get("h", 0) / 2
+        visibile = bool(bordo) and (bordo["x"] <= cx <= bordo["x"] + bordo["width"]
+                                    and bordo["y"] <= cy <= bordo["y"] + bordo["height"])
+        # Lo stesso bersaglio compare più volte (miniatura e titolo, pulsante e testo dentro): è uno solo.
+        chiave = (tuple(_parole(etichetta)), e.get("url") or (round(cx), round(cy)))
+        c = {"etichetta": _corto(etichetta, 80), "ruolo": RUOLI.get(e.get("role"), "elemento"), "punti": punti,
+             "visibile": visibile, "token": e.get("element_token"), "pid": w["pid"], "window_id": w["window_id"]}
+        if chiave not in trovati or (visibile, punti) > (trovati[chiave]["visibile"], trovati[chiave]["punti"]):
+            trovati[chiave] = c
+    return sorted(trovati.values(), key=lambda c: (-c["punti"], not c["visibile"]))[:limite]
+
+
+def unico(candidati):
+    """Il candidato da premere senza chiedere: nome pieno, e nessun altro che gli stia vicino. Altrimenti None."""
+    if not candidati or candidati[0]["punti"] < 80 or not candidati[0].get("token"):
+        return None
+    primo, altri = candidati[0], candidati[1:]
+    if any(c["punti"] > primo["punti"] - 10 and (c["visibile"] or not primo["visibile"]) for c in altri):
+        return None
+    return primo
+
+
+def elenca(nome, candidati):
+    """Una riga per Claude: che cosa c'è già a schermo con quel nome, numerato; o che non c'è niente."""
+    if not candidati:
+        return f"a schermo niente che si chiami «{_corto(nome, 60)}»"
+    return f"a schermo per «{_corto(nome, 60)}»: " + "; ".join(
+        f"{i}) {c['ruolo']} «{c['etichetta']}»" + ("" if c["visibile"] else " (fuori vista, nella pagina)")
+        for i, c in enumerate(candidati, 1))
 
 
 def fotografa(percorso, lato=1000):

@@ -59,6 +59,37 @@ SCRIVI = re.compile(r"^(?:e\s+)?(?:poi\s+)?scrivi(?:ci)?\b", re.I)
 ALTRO = re.compile(r"^(?:su|in|nel|nella|nelle|alla|sotto|sopra|a|ad|qui|questa nota|una (?:nuova )?nota|un messaggio|una mail|un['’]email)\b", re.I)
 STOP = re.compile(r"(?:^|[,.!?:;]\s*|\s+)(?:fermati|annulla|lascia stare|stop|aspetta un attimo|no[, ]+non scrivere)\b", re.I)
 
+# --- La prima parte della frase parte mentre l'utente dice il resto ---
+# «Apri YouTube e cerca…»: YouTube si apre appena «e cerca» chiude la clausola, non alla fine della frase.
+# Parte solo ciò che una frase dopo può correggere (un'app, un sito, una scheda già aperta, uno scorrimento) e solo
+# con le regole fisse: nessun modello decide su un parziale. Si spegne con «anticipo»: false in config.json.
+ANTICIPO = config.CONFIG.get("anticipo", True) is not False
+ANTICIPABILI = (SCROLL, VAI_SCHEDA, VAI_SITO, APP)
+# All'inizio di una pausa la frase può essere già tutta lì («Apri YouTube»): parte senza aspettare che il silenzio
+# la chiuda. Solo aprire: uno scorrimento partito su «Scorri» non si corregge se la frase finiva con «su».
+IN_PAUSA = (VAI_SCHEDA, VAI_SITO, APP)
+TAGLIO = re.compile(r"[,.;:!?]+\s+(?=\S)|\s+(?=(?:e\s+poi|poi|e)\s+\S)", re.I)
+LEGAME = re.compile(r"^(?:(?:e\s+poi|poi|e)\s+)+", re.I)
+NEGA = re.compile(r"\b(?:non|no|annulla|aspetta|fermati|stop|basta|lascia stare)\b", re.I)
+
+
+def anticipabile(testo):
+    semplice = CORTESE.sub("", testo.strip())
+    return any(r.fullmatch(semplice) for r in ANTICIPABILI)
+
+
+def prima_clausola(frase):
+    """(comando, resto) se la frase comincia con un comando anticipabile già chiuso da una virgola, da «e» o da «poi»
+    seguiti da altre parole. Chi racconta («gli dico: apri YouTube e…») non comincia con il comando: None."""
+    frase = frase.strip()
+    for m in TAGLIO.finditer(frase):
+        clausola = frase[:m.start()]
+        if len(clausola.split()) > 6:
+            break
+        if anticipabile(clausola):
+            return clausola, LEGAME.sub("", frase[m.end():]).strip()
+    return None
+
 SCHEDA = '''
 if application "Safari" is not running then return 0
 tell application "Safari"
@@ -332,13 +363,32 @@ class Dettatura:
     scritto: str = ""
     finita: bool = False
     errore: str = ""
+    anticipo: "tuple | None" = None  # (comando, esito) della prima clausola, partita su un parziale
 
-    def applica(self, frase, fine):
+    def applica(self, frase, fine, pausa=False):
         if self.finita:
             return {"gestita": True, "avviso": self.errore}
         self.finita = fine
         frase = frase.strip()
         semplice = CORTESE.sub("", frase)
+        if self.anticipo:
+            if not fine:
+                return {"gestita": False}
+            comando, esito = self.anticipo
+            taglio = prima_clausola(frase)
+            if not taglio and anticipabile(frase):
+                return esito  # la frase era tutta lì: è già fatta, non si ripete
+            # Il resto lo decide chi chiama. Se la lettura finale non comincia più con quel comando, Claude lo sa e rimedia.
+            return {"gestita": False, "anticipo": {"testo": comando, **esito}, "resto": taglio[1] if taglio else ""}
+        if ANTICIPO and not fine and not self.aperta and not self.ident and not NEGA.search(frase):
+            taglio = prima_clausola(frase)
+            comando = taglio[0] if taglio else frase if pausa and any(r.fullmatch(semplice) for r in IN_PAUSA) else ""
+            if comando:
+                esito = Dettatura().applica(comando, True)  # le stesse regole e verifiche della frase finita
+                if esito.get("gestita"):
+                    self.anticipo = (comando, esito)
+                    return {"gestita": False, "partita": esito.get("azione") or "ferma",
+                            "bersaglio": CORTESE.sub("", comando).strip(" .,!?")}
         if fine and not self.aperta and (s := SCROLL.fullmatch(semplice)):
             direzione = "up" if (s[1] or "").lower() in ("su", "alto") else "down"
             quanti = 5 if re.search("piano|lentamente", semplice, re.I) else 15 if re.search("veloc", semplice, re.I) else 10
@@ -429,15 +479,16 @@ _lock = threading.Lock()
 _giri = {}
 
 
-def aggiorna(chiave, testo, fine):
+def aggiorna(chiave, testo, fine, pausa=False):
     with _lock:
         ora = time.monotonic()
         for k, (t, _) in list(_giri.items()):
             if ora - t > 120:
                 del _giri[k]
         giro = _giri[chiave][1] if chiave in _giri else Dettatura()
-        risultato = giro.applica(testo, fine)
+        risultato = giro.applica(testo, fine, pausa)
         if giro.finita:
             giro.corpo = giro.ultima = giro.scritto = giro.ident = ""
+            giro.anticipo = None
         _giri[chiave] = (ora, giro)
         return risultato

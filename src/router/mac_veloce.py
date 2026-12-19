@@ -10,7 +10,7 @@ Il modello sceglie solo nomi da elenchi chiusi; gli indirizzi stanno in config (
 import sys as _sys
 from pathlib import Path as _P
 _SRC = _P(__file__).resolve().parent.parent
-for _d in (_SRC, *(_SRC / _c for _c in ("ears", "voice", "router", "hands"))):
+for _d in (_SRC, *(_SRC / _c for _c in ("ears", "voice", "router", "hands", "eyes"))):
     if str(_d) not in _sys.path:
         _sys.path.insert(0, str(_d))
 import difflib
@@ -25,6 +25,8 @@ from pathlib import Path
 
 import config
 import note_live as nl
+import occhi
+from mani_mcp import OFF as MANI_SPENTE, irreversibile
 
 MODELLO = "gemini-3.5-flash-lite"
 URL = f"https://generativelanguage.googleapis.com/v1beta/models/{MODELLO}:generateContent"
@@ -607,17 +609,56 @@ def _decidi_presto(frase, giro):
     return risultato["d"], stato
 
 
+def guarda(frase):
+    """«Apri X» che non è un'app né un sito noto: mentre il modello decide si legge la finestra davanti.
+    Se X è già lì, uno solo e con il nome pieno, lo si preme invece di mandare Claude a cercarlo."""
+    nome = occhi.chiesto(frase)
+    if not nome or percorso(frase) == "claude" or fissa(frase) or MANI_SPENTE.exists():
+        return None
+    evento, esito = threading.Event(), {}
+
+    def lavora():
+        try:
+            esito["candidati"] = occhi.a_schermo(nome, sessione="voce-veloce")
+        except Exception:
+            pass
+        finally:
+            evento.set()
+    threading.Thread(target=lavora, daemon=True).start()
+    return evento, esito
+
+
+def premi_a_schermo(vista):
+    """Solo un bersaglio certo e innocuo. Più candidati, nessuno, o un nome che invia o cancella: decide Claude."""
+    if not vista or not vista[0].wait(1.2):
+        return None
+    c = occhi.unico(vista[1].get("candidati") or [])
+    if not c or irreversibile(c["etichetta"]):
+        return None
+    from voce_focus import mani
+    r = mani("click", pid=c["pid"], window_id=c["window_id"], element_token=c["token"], session="voce-veloce")
+    if r.get("ok") is False or r.get("error"):
+        return None
+    return {"gestita": True, "azione": "schermo", "bersaglio": c["etichetta"]}
+
+
 def prova(frase, giro=""):
     """Un timeout consegna la frase a Claude. Il thread tardivo non può agire."""
     t = time.monotonic()
     stato = "errore"
     inizio_gesto = None
     completati = 0
+    vista = guarda(frase)
     try:
         d, stato = _decidi_presto(frase, giro)
         passi = d.get("passi") or []
         if not passi or any(p.get("azione") == "nessuna" for p in passi):
-            esito = {"gestita": False}
+            inizio_gesto = time.monotonic()
+            esito = premi_a_schermo(vista)
+            if esito:
+                d = {"da": "schermo"}
+            else:
+                esito, inizio_gesto = {"gestita": False}, None
         else:
             inizio_gesto = time.monotonic()
             for i, p in enumerate(passi):

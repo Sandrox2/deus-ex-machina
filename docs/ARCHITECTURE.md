@@ -31,6 +31,8 @@ speaker (if the user talks over it, playback stops: barge-in)
 
 `eyes/occhi.py` reads what is on screen when a phrase arrives: frontmost app, window title, Safari tab (host and path only), focused element, selected text (300 characters at most) and the apps with a visible window. One AppleScript through System Events and one `list_windows` call to the Mani daemon, in parallel, about 0.15 s. The voice server starts the capture when the phrase enters the queue and appends one `[Scena …]` line when Claude reads it, waiting 0.6 s at most. Claude starts from that line instead of spending a tool round to find out where the user is.
 
+When a phrase asks to open, press or reach something by name (`occhi.chiesto`), the eyes also read the pressable elements of the front window (`occhi.a_schermo`, one `get_window_state` call, about 0.2 s) and score their labels against the name on whole words: equal 100, label starts with it 90, every word present 80, one word of three or more misheard 60. The scene line then ends with up to four numbered candidates, or says that nothing on screen has that name. The router runs the same read while Jev decides: if no known app, site or page was chosen and exactly one candidate scores 80 or more with no rival within 10 points, it presses it (`premi_a_schermo`). An unread window yields no statement at all.
+
 `voce_guarda` returns the current scene on demand, for checking an action before reporting it, and can add a JPEG of the front window. The scene goes to the user's own Claude session only. It is not written to `data/voce_registro.jsonl`, which records the capture time alone. The router still sends Jev only the frontmost app name.
 
 ## Processes and ports
@@ -60,6 +62,8 @@ Everything binds to 127.0.0.1 only. POST requests with an `Origin` other than th
 ## How early decisions work
 
 Safari buffers up to eight frames before speech detection. The first partial is eligible at 12,288 samples (768 ms of buffered audio at 16 kHz, including pre-roll). The next target is 6,400 samples later. When Silero reports about 64 ms below the speech threshold, the page can send an extra partial before the normal 450 ms end-of-speech window expires. Requests are serialized within each utterance. Ordinary partials stop after roughly three seconds, with longer handling for opening apps and Notes dictation.
+
+One kind of action does run on a partial: the first command of a phrase (`note_live.prima_clausola`). If the partial begins with a fixed-rule command that a later phrase can correct (open an app, a site or an existing tab, scroll), of six words at most, closed by punctuation, *e* or *poi* followed by at least one more word, it runs at once through the same code as a finished phrase. The turn remembers it: the final handler does not run it again and routes only the rest; if the final transcript no longer starts with that command, the whole phrase goes to Claude with the note of what was done. The log records `anticipo` with the time spent.
 
 The local rules run first. The router filters clear questions, corrections and, in Jev-only mode, phrases over seven normalized words. This heuristic can hand a long but simple command to Claude. A short ambiguous command can still require Jev. Jev receives partial text and a set of known choices. The selection is speculative. It is reused only for matching normalized text and the same utterance ID within four seconds.
 

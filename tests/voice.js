@@ -26,7 +26,8 @@ async function frames(n, p){
   await frames(14,.05);
   assert.equal(requests.length,2);
   assert.equal(requests[1].size,15360);
-  assert(requests.every(x=>x.url.endsWith("/parziale")));
+  assert(requests[0].url.endsWith("/parziale"));
+  assert(requests[1].url.endsWith("/pausa"));   // the one sent as a pause begins may run a whole short command
   await frames(20,.9);
   assert(requests.length>2);
   cb.onVADMisfire();

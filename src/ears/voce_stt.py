@@ -210,6 +210,27 @@ def trascrivi_frase(audio, fine: bool) -> str:
     return riascolta(audio, testo) if m == "parakeet" else rifinisci(testo)
 
 
+def pezzi(audio, lungo=30, cerca=3):
+    """Un parlato lungo si trascrive a pezzi di mezzo minuto, tagliati nel punto più silenzioso vicino al confine."""
+    passo, finestra, parti = lungo * 16000, 3200, []
+    while len(audio) > passo + cerca * 16000:
+        zona = audio[passo - cerca * 16000:passo + cerca * 16000]
+        energia = [float(np.abs(zona[i:i + finestra]).mean()) for i in range(0, len(zona) - finestra, 800)]
+        taglio = passo - cerca * 16000 + int(np.argmin(energia)) * 800 + finestra // 2
+        parti.append(audio[:taglio])
+        audio = audio[taglio:]
+    return parti + [audio]
+
+
+def detta(audio) -> str:
+    """Dettatura: sempre in locale con Parakeet, qualunque sia la lingua scelta per la conversazione.
+    Senza Parakeet (Mac Intel, o spento in config) trascrive il motore della frase finita."""
+    if modello is None:
+        return trascrivi_frase(audio, True)
+    testo = " ".join(filter(None, (trascrivi(parte) for parte in pezzi(audio))))
+    return "" if lettura.riempitivo(testo) else rifinisci(testo)
+
+
 def dal_cloud(audio, fissa=None) -> "str | None":
     """None se il servizio non ha risposto: chi chiama decide se ripiegare su Parakeet."""
     t = time.time()
@@ -342,15 +363,21 @@ class Gestore(BaseHTTPRequestHandler):
                 fatta(testo, esito)
             self._json(esito)
             return
-        live = re.fullmatch(r"/live/([0-9a-f]{32})/(parziale|fine|stop)", self.path)
+        live = re.fullmatch(r"/live/([0-9a-f]{32})/(parziale|pausa|fine|stop)", self.path)
         if live and (self.headers.get("Origin") != MCP or self.headers.get("Host") != f"127.0.0.1:{PORTA}"):
             self.send_error(403)
             return
         if live and live[2] == "stop":
             mac_veloce.scarta(live[1])
-            self._json(note_live.aggiorna(live[1], "", True))
+            esito = note_live.aggiorna(live[1], "", True)
+            prima = esito.pop("anticipo", None)
+            esito.pop("resto", None)
+            if prima:
+                fatta(prima["testo"], prima)  # la frase non è finita, ma il suo primo pezzo è già stato eseguito
+            self._json(esito)
             return
-        if not live and self.path not in ("/stt", "/prova"):  # /prova: trascrive senza passare la frase a Claude
+        # /prova: trascrive senza passare la frase a Claude. /detta: dettatura, solo Parakeet, per scrivere dove sta il cursore.
+        if not live and self.path not in ("/stt", "/prova", "/detta"):
             self.send_error(404)
             return
         n = int(self.headers.get("Content-Length") or 0)
@@ -362,18 +389,34 @@ class Gestore(BaseHTTPRequestHandler):
             self._json({"testo": ""})
             return
         t = time.time()
+        if self.path == "/detta":
+            # Il testo dettato non entra nel registro: solo quanto è durato e quanto ci è voluto.
+            testo = detta(audio)
+            registra("dettatura", f"{time.time() - t:.2f}s {len(audio) / 16000:.1f}s audio")
+            self._json({"testo": testo})
+            return
         testo = trascrivi_frase(audio, not live or live[2] == "fine")
         if live:
             fine = live[2] == "fine"
-            esito = note_live.aggiorna(live[1], testo, fine)
-            if not fine and testo and not esito.get("gestita"):
+            esito = note_live.aggiorna(live[1], testo, fine, live[2] == "pausa")
+            # La prima clausola può essere già partita su un parziale: qui resta da decidere solo il resto.
+            prima, resto = esito.pop("anticipo", None), esito.pop("resto", None)
+            if esito.get("partita"):
+                registra("anticipo", f"{time.time()-t:.2f}s {esito['partita']}")
+            if prima:
+                fatta(prima["testo"], prima)
+            da_fare = resto if prima else testo
+            if not fine and testo and not esito.get("gestita") and not esito.get("partita"):
                 mac_veloce.anticipa(testo, live[1])
-            if fine and testo and not esito.get("gestita"):
-                esito = mac_veloce.prova(testo, live[1])
-                registra("veloce", esito.pop("veloce", ""))
+            if fine and da_fare and not esito.get("gestita"):
+                if prima:
+                    esito = note_live.aggiorna(uuid.uuid4().hex, da_fare, True)
+                if not esito.get("gestita"):
+                    esito = mac_veloce.prova(da_fare, live[1])
+                    registra("veloce", esito.pop("veloce", ""))
             if fine:
                 mac_veloce.scarta(live[1])
-                registra("stt_live", f"{time.time()-t:.2f}s {fatta(testo, esito) if esito.get('gestita') else 'claude'}")
+                registra("stt_live", f"{time.time()-t:.2f}s {fatta(da_fare, esito) if esito.get('gestita') else 'claude'}")
             self._json({"testo": testo, **esito})
             return
         registra("stt_locale", f"{time.time() - t:.2f}s {len(audio) / 16000:.1f}s audio: {testo}")

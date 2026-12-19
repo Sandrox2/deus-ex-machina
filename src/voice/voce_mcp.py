@@ -167,17 +167,33 @@ def registra(evento: str, testo: str = "") -> None:
         pass
 
 
-def guarda_per_la_frase():
-    """La scena si raccoglie mentre la frase è in coda: quando Claude la legge è già pronta."""
+def guarda_per_la_frase(frase: str = ""):
+    """La scena si raccoglie mentre la frase è in coda: quando Claude la legge è già pronta.
+    Se la frase chiede di aprire o premere qualcosa per nome, si guarda anche se quel nome è già a schermo:
+    così Claude preme quello invece di andarlo a cercare."""
     global ultima_scena
-    scena = {"t": time.monotonic(), "pronta": threading.Event(), "testo": ""}
+    nome = occhi.chiesto(frase)
+    scena = {"t": time.monotonic(), "pronta": threading.Event(), "testo": "", "attesa": 1.0 if nome else 0.6}
 
     def lavora():
+        trovato, ricerca = {}, None
+        if nome:
+            def cerca():
+                try:
+                    trovato["riga"] = occhi.elenca(nome, occhi.a_schermo(nome))
+                except Exception as ex:
+                    registra("occhi_ko", type(ex).__name__)
+            ricerca = threading.Thread(target=cerca, daemon=True)
+            ricerca.start()
         try:
             scena["testo"] = occhi.descrivi(occhi.scena())
         except Exception as ex:
             registra("occhi_ko", type(ex).__name__)
-        registra("scena", f"{time.monotonic() - scena['t']:.2f}s {'ok' if scena['testo'] else 'vuota'}")
+        if ricerca:
+            ricerca.join(max(0.0, 0.9 - (time.monotonic() - scena["t"])))
+            scena["testo"] = "; ".join(p for p in (scena["testo"], trovato.get("riga")) if p)
+        registra("scena", f"{time.monotonic() - scena['t']:.2f}s {'ok' if scena['testo'] else 'vuota'}"
+                          + (" +schermo" if trovato.get("riga") else ""))
         scena["pronta"].set()
     ultima_scena = scena
     threading.Thread(target=lavora, daemon=True).start()
@@ -187,7 +203,7 @@ async def scena_della_frase() -> str:
     scena = ultima_scena
     if scena is None:
         return ""
-    scadenza = time.monotonic() + 0.6
+    scadenza = time.monotonic() + scena.get("attesa", 0.6)
     while not scena["pronta"].is_set() and time.monotonic() < scadenza:
         await asyncio.sleep(0.02)
     if not scena["testo"]:
@@ -357,7 +373,7 @@ class Gestore(BaseHTTPRequestHandler):
                     return
                 ultimo_comando = time.monotonic()
                 richieste.put(testo.strip())
-                guarda_per_la_frase()
+                guarda_per_la_frase(testo.strip())
                 registra("frase_arrivata", testo.strip())
                 self._json({"ok": True})
             else:
@@ -428,8 +444,12 @@ mcp = FastMCP("voce", instructions=(
     "anche a metà di un lavoro: prende la voce dalla sessione che la tiene. «Chiudi la voce»: voce_chiudi. "
     "Ogni frase arriva con una riga [Scena …]: è ciò che c'era sullo schermo mentre parlava (app davanti, "
     "finestra, elemento a fuoco, selezione, scheda di Safari). Parti da lì invece di guardare prima, e usala "
-    "per capire «questo», «qui», «questa pagina». Prima di dire che un'azione è riuscita chiama voce_guarda: "
-    "mai riferire un esito che non hai visto. "
+    "per capire «questo», «qui», «questa pagina». Quando chiede di aprire o premere qualcosa per nome, la riga "
+    "dice anche se è già a schermo: «a schermo per «X»: 1) link «…»» vuol dire che è lì, e si preme quello con mani "
+    "(get_window_state con query, poi click sul suo elemento) invece di cercarlo; se i candidati sono più di uno e "
+    "non è chiaro quale, chiedi quale numerandoli («uno… due…») e prendi «il secondo», «due» o una parola del titolo "
+    "come risposta. Si cerca sul web o altrove solo se la riga dice «a schermo niente» o se non c'è. "
+    "Prima di dire che un'azione è riuscita chiama voce_guarda: mai riferire un esito che non hai visto. "
     f"Ogni frase ricevuta vale come un messaggio di {NOME} in chat. "
     "Comandi sul Mac, anche con strumenti diretti: esegui in silenzio, verifica, poi chiama direttamente "
     "voce_ascolta() senza annuncio né conferma di riuscita. Non dire «fatto» né chiedere cosa fare dopo. "
@@ -447,7 +467,8 @@ mcp = FastMCP("voce", instructions=(
     "«file login» è fai il login) e insieme alla scena. Se la lettura più probabile è un'azione che si annulla, "
     "falla senza chiedere; mai chiedere di ripetere due volte di fila né di parlare più piano. "
     "Una riga [Eseguite sul Mac senza passare da te: …] elenca le frasi che lo smistatore ha già eseguito da solo: "
-    "non rifarle, e se una era sbagliata rimedia. "
+    "non rifarle, e se una era sbagliata rimedia. Può essere l'inizio della frase che stai leggendo («Apri YouTube e "
+    "cerca…»: YouTube si è aperto mentre parlava): allora fai solo il resto. "
     "Solo per lavori diversi dai comandi sul Mac che durano più di qualche secondo: "
     "prima voce_rispondi(«ci lavoro», ascolta=False), poi il lavoro, poi "
     f"voce_rispondi con l'esito. Se voce_rispondi o voce_ascolta restituiscono più frasi unite da «…», {NOME} "
