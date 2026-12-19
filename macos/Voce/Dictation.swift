@@ -151,7 +151,6 @@ enum Paste {
     private var cue: DispatchWorkItem?
     private var meter: Timer?
     private var asked = false
-    private var askedToListen = false
     private var tappedWith: Bool?
     private var traced = ""
     private let network: URLSession = {
@@ -167,7 +166,7 @@ enum Paste {
     }()
     // macOS hands out a listen-only tap even before the permission, and then sends it nothing: the tap alone
     // does not mean the key is heard.
-    static var mayListen: Bool { CGPreflightListenEventAccess() || AXIsProcessTrusted() }
+    static var mayListen: Bool { AXIsProcessTrusted() }
     var ready: Bool { keys.running && Self.mayListen }
     var enabled: Bool { hold != nil }
 
@@ -189,17 +188,14 @@ enum Paste {
         let may = Self.mayListen
         if keys.running && tappedWith != may { keys.stop() }
         if !keys.running && keys.start() { tappedWith = may }
-        let state = "keys tap=\(keys.running) accessibility=\(AXIsProcessTrusted()) listen=\(CGPreflightListenEventAccess()) post=\(CGPreflightPostEventAccess())"
+        let state = "keys tap=\(keys.running) accessibility=\(may)"
         if state != traced { traced = state; Trace.write(state) }
-        if !AXIsProcessTrusted() {
-            guard !asked else { return }
-            asked = true
-            let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(prompt)
-        } else if !CGPreflightListenEventAccess() && !askedToListen {
-            askedToListen = true
-            _ = CGRequestListenEventAccess()
-        }
+        // Accessibility alone is enough for the tap and for the paste. Asking for Input Monitoring as well put a
+        // second question on screen at every launch, for a permission nothing here needs.
+        guard !AXIsProcessTrusted(), !asked else { return }
+        asked = true
+        let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(prompt)
     }
 
     private func modifier(_ code: UInt16, _ flags: UInt64) {

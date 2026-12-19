@@ -53,7 +53,7 @@ During a conversation the same permission gives **Escape twice** within a second
 - **Errore Parakeet** — The model failed to load. Ask Claude to call `voce_apri` again. The service retries the failed model load once per request.
 - **Parakeet…** — The speech service is unavailable or still loading. Ask Claude to call `voce_apri` again to start the service if it is down.
 - **Microfono non disponibile** — Every attempt to open the input failed. `~/Library/Caches/com.lemons.voce/audio.log` lists the formats, device changes and error codes, never speech or text.
-- **Dettatura: consenti Voce…** — Add Voce under System Settings › Privacy & Security › Accessibility. Dictation and Escape twice start as soon as it is granted.
+- **Dettatura: consenti Voce…** — Add Voce under System Settings › Privacy & Security › Accessibility. Dictation and Escape twice start as soon as it is granted. If Voce is already listed and switched on but the capsule keeps asking, the entry belongs to an older build: run `tccutil reset Accessibility com.lemons.voce`, reopen Voce and switch it on again.
 - **Parakeet non risponde** (dictation) — The speech service is down or still loading. Voce restarts it within half a minute; `data/voce_stt.log` says why it stopped.
 - **Riconnetti** — Restarts the audio connection. The app preserves a deliberate pause. A detected change of Claude session or system sleep switches listening off.
 - **Esci da Voce** — Quits the client. Claude Code and its services have their own lifecycle.
