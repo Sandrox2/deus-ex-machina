@@ -151,6 +151,9 @@ enum Paste {
     private var cue: DispatchWorkItem?
     private var meter: Timer?
     private var asked = false
+    private var askedToListen = false
+    private var tappedWith: Bool?
+    private var traced = ""
     private let network: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.connectionProxyDictionary = [:]
@@ -162,7 +165,10 @@ enum Paste {
         s?.volume = 0.3
         return s
     }()
-    var ready: Bool { keys.running }
+    // macOS hands out a listen-only tap even before the permission, and then sends it nothing: the tap alone
+    // does not mean the key is heard.
+    static var mayListen: Bool { CGPreflightListenEventAccess() || AXIsProcessTrusted() }
+    var ready: Bool { keys.running && Self.mayListen }
     var enabled: Bool { hold != nil }
 
     init() {
@@ -177,14 +183,23 @@ enum Paste {
         hold = KeyHold(name)
     }
 
-    // Called at launch and on every check until macOS lets the tap in. Asks for the permission once.
+    // Called at launch and on every check. Asks once for Accessibility, which covers both hearing the key and
+    // pasting, and makes the tap again when the permission arrives: one made before it stays deaf.
     func listen() {
-        guard !keys.running else { return }
-        if keys.start() { return }
-        guard !asked else { return }
-        asked = true
-        let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        if AXIsProcessTrustedWithOptions(prompt) { _ = CGRequestListenEventAccess() }
+        let may = Self.mayListen
+        if keys.running && tappedWith != may { keys.stop() }
+        if !keys.running && keys.start() { tappedWith = may }
+        let state = "keys tap=\(keys.running) accessibility=\(AXIsProcessTrusted()) listen=\(CGPreflightListenEventAccess()) post=\(CGPreflightPostEventAccess())"
+        if state != traced { traced = state; Trace.write(state) }
+        if !AXIsProcessTrusted() {
+            guard !asked else { return }
+            asked = true
+            let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(prompt)
+        } else if !CGPreflightListenEventAccess() && !askedToListen {
+            askedToListen = true
+            _ = CGRequestListenEventAccess()
+        }
     }
 
     private func modifier(_ code: UInt16, _ flags: UInt64) {
