@@ -131,8 +131,10 @@ import ServiceManagement
         let revision = Bundle.main.object(forInfoDictionaryKey:"GitCommit") as? String ?? "local"
         let build = NSMenuItem(title:"Voce " + version + " · " + revision.prefix(8), action:nil, keyEquivalent:"")
         build.isEnabled = false
-        menu.addItem(build)
         menu.addItem(.separator())
+        // The state, four things to do, and everything that is set once under Impostazioni.
+        let settings = NSMenu()
+        settings.autoenablesItems = false
         micItem.target = self
         menu.addItem(micItem)
         startup.target = self
@@ -144,11 +146,10 @@ import ServiceManagement
         handsItem.target = self
         handsItem.toolTip = "Blocco d’emergenza: senza la spunta Claude non può agire sul Mac, in nessuna sessione."
         menu.addItem(handsItem)
+        add(menu, "Conversazione e dettati", #selector(toggle))
         dictationItem.target = self
         dictationItem.toolTip = "Senza una conversazione in ascolto. Tieni premuto ⌃, parla, rilascia. Oppure due tocchi di ⌃, parla quanto vuoi, un altro tocco per finire (Esc annulla). Il testo viene scritto dove sta il cursore, trascritto da Parakeet su questo Mac."
-        menu.addItem(dictationItem)
-        loginItem.target = self
-        menu.addItem(loginItem)
+        settings.addItem(dictationItem)
         let languageMenu = NSMenu()
         languageMenu.autoenablesItems = false
         for (_, row) in languageItems { row.target = self; languageMenu.addItem(row) }
@@ -157,14 +158,21 @@ import ServiceManagement
         languageMenu.addItem(languageNote)
         let languageRow = NSMenuItem(title: "Trascrizione", action: nil, keyEquivalent: "")
         languageRow.submenu = languageMenu
-        menu.addItem(languageRow)
-        let keys = NSMenuItem(title: shortcut?.registered == true ? "Scorciatoia    ⌃⌥Spazio" : "⌃⌥Spazio non disponibile", action: nil, keyEquivalent: "")
+        settings.addItem(languageRow)
+        loginItem.target = self
+        settings.addItem(loginItem)
+        add(settings, "Mostra / nascondi capsula", #selector(toggleCapsule))
+        settings.addItem(.separator())
+        add(settings, "Prova audio", #selector(testVoice))
+        add(settings, "Riconnetti", #selector(reconnect))
+        settings.addItem(.separator())
+        let keys = NSMenuItem(title: shortcut?.registered == true ? "Accendi e spegni Voce    ⌃⌥Spazio" : "⌃⌥Spazio non disponibile", action: nil, keyEquivalent: "")
         keys.isEnabled = false
-        menu.addItem(keys)
-        add(menu, "Mostra / nascondi capsula", #selector(toggleCapsule))
-        add(menu, "Mostra / nascondi finestra", #selector(toggle))
-        add(menu, "Prova audio", #selector(testVoice))
-        add(menu, "Riconnetti", #selector(reconnect))
+        settings.addItem(keys)
+        settings.addItem(build)
+        let settingsRow = NSMenuItem(title: "Impostazioni", action: nil, keyEquivalent: "")
+        settingsRow.submenu = settings
+        menu.addItem(settingsRow)
         menu.addItem(.separator())
         add(menu, "Esci da Voce", #selector(quit), "q")
         item.menu = menu
@@ -217,11 +225,12 @@ import ServiceManagement
             self.activity = name == "recording" || name == "latched" ? "input" : name == "transcribing" ? "ready" : "off"
             self.amplitude = level
             // The level arrives twelve times a second: only the capsule follows it, the menu changes with the state.
-            if changed { self.render() } else { self.capsule.update(self.label, activity: self.activity, wantsMic: self.conversing, level: level) }
+            if changed { self.render() }
+            else { self.capsule.update(self.label, activity: self.activity, wantsMic: self.conversing, level: level, dictating: true) }
         }
         dictation.onText = { [weak self] text in
             self?.notice = nil
-            self?.history.line("Dettato", text)
+            self?.history.dictated(text, show: true)
             self?.capsule.caption(text, final: true)
         }
         dictation.onNotice = { [weak self] message in
@@ -541,7 +550,12 @@ import ServiceManagement
             try? FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
             try? status.write(to: dir.appendingPathComponent("status.txt"),atomically:true,encoding:.utf8)
         }
-        capsule.update(label, activity: activity, wantsMic: conversing, level: amplitude)
+        // At rest the capsule is a dot, in the colour of dictation when a press of the key would be heard.
+        capsule.dotColor = dictation.enabled && dictation.ready && state.earsReady ? Capsule.dictation : .lightGray
+        capsule.resting = activity == "off" && dictating == nil && notice == nil && !waitingForLaunch
+            && !launchWhenOffline && !(conversing && state.reachable)
+            && !(dictation.enabled && !dictation.ready)   // a missing permission must stay readable
+        capsule.update(label, activity: activity, wantsMic: conversing, level: amplitude, dictating: dictating != nil)
         let symbol = activity == "off" ? "mic.slash.fill" : activity == "output" ? "speaker.wave.2.fill" : "waveform"
         item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         item.button?.toolTip = label

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Stay out of the way. With nothing going on the capsule shrinks to a dot, teal when dictation is ready, and opens for a conversation, a dictation, a caption, a message or the pointer. Dictation has its own colour, teal, where a conversation is orange.
+- Keep the last dictations. The **Dettati** tab of the Voce window lists the last fifty, a click copies one and *Svuota* deletes them. They used to be gone when the app closed. They are stored in the user's Library on this Mac, readable by the user only, and still never reach the service log or a Claude session.
+- Shorten the menu to the state and four actions; dictation, transcription, login, the capsule, the audio test, reconnecting and the version moved under *Impostazioni*.
 - Keep dictation open with two taps. Tap Control twice, speak with your hands free, tap once more to finish; Escape discards. Holding the key still works as before. While it is open you can type and use shortcuts: only a lone tap of Control closes it.
 - Say who transcribes each language. The menu rows used to read *Italiano*, *Automatica · più veloce*, *English*, with no word on which one stays on the Mac. Each now reads engine, place, language (*Parakeet · locale · automatico*, *ElevenLabs · cloud · italiano*), taken from the speech service, under a submenu called *Trascrizione*, and a line says that dictation always uses Parakeet on the Mac.
 - Start dictating at once. The capsule used to show **Dettatura** and play its sound 0.3 s after the press, which felt like a wait even though recording had begun. Now the capsule answers the press itself and the sound follows after 0.1 s. The recorder is kept ready between dictations, with the microphone closed: first audio 0.13 s after the press instead of 0.17 s.

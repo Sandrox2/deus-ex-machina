@@ -81,7 +81,29 @@ final class Toggle: NSControl {
     override func accessibilityPerformPress() -> Bool { sendAction(action, to: target) }
 }
 
+// The capsule's background. It tells the panel when the pointer comes and goes: at rest the capsule is a dot,
+// and it opens under the pointer.
+final class Surface: NSView {
+    var hover: ((Bool) -> Void)?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+    override func mouseEntered(with event: NSEvent) { hover?(true) }
+    override func mouseExited(with event: NSEvent) { hover?(false) }
+}
+
 final class Capsule: NSPanel {
+    static let dictation = NSColor(srgbRed: 0.24, green: 0.80, blue: 0.74, alpha: 1)   // not the orange of a conversation
+    static let small: CGFloat = 18
+    // Nothing is happening: a dot, out of the way. It opens for a conversation, a dictation, a message, or the pointer.
+    var resting = false { didSet { if resting != oldValue { layoutText() } } }
+    var dotColor = NSColor.lightGray { didSet { dot.layer?.backgroundColor = dotColor.cgColor } }
+    private let dot = NSView(frame: NSRect(x: 5, y: 5, width: 8, height: 8))
+    private var hovering = false
+    private var openUntil = Date.distantPast
     let text = NSTextField(labelWithString: "")
     let meter = Meter(frame: NSRect(x: 18, y: 10, width: 40, height: 26))
     let power = Toggle(frame: NSRect(x: 182, y: 13, width: 36, height: 20))
@@ -108,7 +130,23 @@ final class Capsule: NSPanel {
         isMovableByWindowBackground = true
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        let surface = NSView(frame: rect)
+        let surface = Surface(frame: rect)
+        surface.autoresizesSubviews = false
+        surface.hover = { [weak self] inside in
+            guard let self else { return }
+            self.hovering = inside
+            if !inside {
+                // Stay open a moment after the pointer leaves, so that reaching for the switch is not a chase.
+                self.openUntil = Date().addingTimeInterval(0.8)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in self?.layoutText() }
+            }
+            self.layoutText()
+        }
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = 4
+        dot.layer?.backgroundColor = dotColor.cgColor
+        dot.isHidden = true
+        surface.addSubview(dot)
         surface.wantsLayer = true
         surface.layer?.backgroundColor = NSColor(srgbRed: 0.075, green: 0.075, blue: 0.085, alpha: 0.97).cgColor
         surface.layer?.borderWidth = 0.8
@@ -119,7 +157,6 @@ final class Capsule: NSPanel {
         text.font = .systemFont(ofSize: 13.5, weight: .medium)
         text.textColor = .white
         text.lineBreakMode = .byTruncatingTail
-        text.autoresizingMask = [.width]
         meter.click = { [weak self] in self?.hush?() }
         meter.toolTip = "Clic per interrompere la voce"
         surface.addSubview(meter)
@@ -127,7 +164,6 @@ final class Capsule: NSPanel {
         // The voice switch: off means Voce neither listens nor speaks. Mani has its own stop in the menu.
         power.target = self
         power.action = #selector(press)
-        power.autoresizingMask = [.minXMargin]
         surface.addSubview(power)
         bubble.frame = NSRect(x: 226, y: 6, width: 34, height: 34)
         bubble.isBordered = false
@@ -137,8 +173,7 @@ final class Capsule: NSPanel {
         bubble.contentTintColor = .white
         bubble.target = self
         bubble.action = #selector(openWindow)
-        bubble.toolTip = "Mostra la conversazione"
-        bubble.autoresizingMask = [.minXMargin]
+        bubble.toolTip = "Mostra la conversazione e i dettati"
         surface.addSubview(bubble)
         NotificationCenter.default.addObserver(self, selector: #selector(position),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -158,6 +193,15 @@ final class Capsule: NSPanel {
     }
     private func layoutText() {
         if caption != nil && Date() > captionEnds { caption = nil; accent = false }
+        let compact = resting && caption == nil && !hovering && Date() >= openUntil
+        for view in [text, meter, power, bubble] as [NSView] { view.isHidden = compact }
+        dot.isHidden = !compact
+        contentView?.layer?.cornerRadius = compact ? Self.small / 2 : 23
+        if compact {
+            let rect = NSRect(x: frame.midX - Self.small / 2, y: frame.maxY - Self.small, width: Self.small, height: Self.small)
+            if frame != rect { setFrame(rect, display: true) }
+            return
+        }
         let shown = caption ?? heading
         let font = NSFont.systemFont(ofSize: 13.5, weight: caption == nil ? .medium : .regular)
         let color = caption == nil ? NSColor.white : accent ? NSColor(srgbRed: 1, green: 0.53, blue: 0.23, alpha: 1)
@@ -173,8 +217,12 @@ final class Capsule: NSPanel {
         let wanted = max(Self.narrow, min(ceil((shown as NSString).size(withAttributes: [.font: font]).width) + 6,
                                           caption == nil ? 250 : 400))
         let width = 266 - Self.narrow + wanted
-        guard abs(frame.width - width) > 1 else { return }
-        let rect = NSRect(x: frame.midX - width/2, y: frame.minY, width: width, height: frame.height)
+        text.frame = NSRect(x: 68, y: 13, width: width - 156, height: 20)
+        power.frame.origin.x = width - 84
+        bubble.frame.origin.x = width - 40
+        guard abs(frame.width - width) > 1 || frame.height != 46 else { return }
+        // Anchored to its top edge: the dot and the open capsule hang from the same point.
+        let rect = NSRect(x: frame.midX - width/2, y: frame.maxY - 46, width: width, height: 46)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.12
             animator().setFrame(rect, display: true)
@@ -182,11 +230,12 @@ final class Capsule: NSPanel {
     }
     @objc func press() { toggle?() }
     @objc func openWindow() { expand?() }
-    func update(_ label: String, activity: String, wantsMic: Bool, level: Double) {
+    func update(_ label: String, activity: String, wantsMic: Bool, level: Double, dictating: Bool = false) {
         let speaking = activity == "output"
         let active = activity != "off"
         let waiting = activity == "ready"
-        let tint = speaking || label == "Claude occupato" ? NSColor.systemPurple.blended(withFraction: 0.38, of: .white)! :
+        let tint = dictating ? Self.dictation :
+            speaking || label == "Claude occupato" ? NSColor.systemPurple.blended(withFraction: 0.38, of: .white)! :
             activity == "switch" ? NSColor(srgbRed: 1, green: 0.53, blue: 0.23, alpha: 0.45) :
             activity == "deaf" ? NSColor(srgbRed: 1, green: 0.36, blue: 0.33, alpha: 1) :
             active ? NSColor(srgbRed: 1, green: 0.53, blue: 0.23, alpha: 1) : .lightGray

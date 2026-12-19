@@ -35,11 +35,17 @@ The installer accepts only a clean main branch that matches GitHub. It builds an
 9. An answer that arrives while someone is talking waits for the next pause instead of being dropped. Click the bars to silence Voce while it speaks.
 10. Voice is not tied to the session Voce opened. Say or type «voce» in any Claude Code session, including one already at work, and it moves there with the microphone still on. With a session already open Voce waits for that instead of opening another one. *Nuova sessione di Claude a voce* (**⌘N** in the menu, also with a right click on the capsule) always opens Claude Code in a fresh Terminal tab and moves voice there, even when another session holds it.
 
+## Capsule and menu
+
+With nothing going on the capsule is a dot at the top of the screen: teal when a press of the dictation key would be heard, grey otherwise. It opens by itself for a conversation, a dictation, a caption or a message that needs reading, and under the pointer. Conversation is orange, Claude speaking purple, dictation teal.
+
+The menu shows the state, then *Accendi / Spegni Voce*, *Nuova sessione di Claude a voce*, *Mani: controllo del Mac* and *Conversazione e dettati*. What is set once lives under **Impostazioni**: dictation, transcription, opening at login, the capsule, the audio test, reconnecting, the shortcut and the installed version.
+
 ## Dictation without a session
 
 Voce can stay open all day (*Apri Voce all’avvio del Mac* in the menu, on after the first launch of 0.6). While no conversation is listening, hold **left Control**, speak, release: the words are written where the cursor is, in any app. Or tap Control twice, speak for as long as you like with your hands free, and tap it once more to finish; the capsule shows **Dettatura · ⌃ per finire**, Escape throws the dictation away, and a dictation left open is written after 280 s.
 
-1. Transcription is local: Parakeet, through the `/detta` address of the same speech service. The text is not logged and reaches no Claude session. If no session has started the service, Voce starts it.
+1. Transcription is local: Parakeet, through the `/detta` address of the same speech service. The text is not written to the service log and reaches no Claude session. If no session has started the service, Voce starts it. The last fifty dictations are kept on this Mac, in `~/Library/Application Support/com.lemons.voce/dettati.json`, readable by you only: the **Dettati** tab of the Voce window lists them, a click copies one, *Svuota* deletes them all.
 2. Recording and the capsule (**Dettatura**) begin with the press; a short sound follows a tenth of a second later. The microphone delivers its first audio about 0.13 s after the press, the time the hardware takes to open: Voce keeps it closed between dictations. A tap shorter than 0.3 s, another key, another modifier or a mouse button while Control is down cancels and the audio is thrown away: Control-C, Control-click and Control-Option-Space behave as always, and a quick one does not beep.
 3. The text is pasted through the clipboard with Command-V. What was on the clipboard returns 1.5 s later, unless you copied something else meanwhile. The entry is marked transient for clipboard managers. In a protected field (a password) nothing is pasted and the text stays on the clipboard.
 4. macOS asks once for **Accessibility** (System Settings › Privacy & Security). Voce needs it to notice the key and to paste. Until it is granted the capsule says so.
