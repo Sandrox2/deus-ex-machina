@@ -25,6 +25,8 @@ import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+SORGENTE = Path(__file__).resolve()
+MTIME_AVVIO = SORGENTE.stat().st_mtime
 OFF = Path(os.environ.get("MANI_OFF") or Path.home() / ".cua-driver/mani.off")
 SPENTE = ("Mani bloccate dall'utente (menu di Voce, voce «Mani: controllo del Mac»). "
           "Le sblocca lui da quel menu o con `cua-mani on`.")
@@ -260,7 +262,29 @@ class Bridge:
         child.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
         child.stdin.flush()
 
+    def ricarica_se_cambiato(self, message):
+        """Codice cambiato su disco: il ponte si riavvia da solo, senza /mcp. Il client non se ne accorge: la stretta di mano
+        e la richiesta in arrivo passano al nuovo processo con l'ambiente. Solo a ponte fermo (nessuna risposta dovuta)."""
+        try:
+            cambiato = SORGENTE.stat().st_mtime != MTIME_AVVIO
+        except OSError:
+            return
+        with self.lock:
+            fermo = not self.pending
+            child = self.child
+        if not cambiato or not fermo or message.get("method") not in ("tools/call", "tools/list"):
+            return
+        try:
+            compile(SORGENTE.read_text(), str(SORGENTE), "exec")   # un file rotto non sostituisce quello che funziona
+        except (SyntaxError, OSError, ValueError):
+            return
+        if child and child.poll() is None:
+            child.terminate()
+        os.environ["MANI_RIAVVIO"] = json.dumps([self.initialize, self.initialized, message])
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+
     def handle(self, message):
+        self.ricarica_se_cambiato(message)
         method, ident = message.get("method"), message.get("id")
         if method == "initialize":
             self.initialize = message
@@ -308,6 +332,11 @@ class Bridge:
 
 def main():
     bridge = Bridge(sys.stdout)
+    riavvio = os.environ.pop("MANI_RIAVVIO", None)
+    if riavvio:
+        bridge.initialize, bridge.initialized, in_arrivo = json.loads(riavvio)
+        if isinstance(in_arrivo, dict):
+            bridge.handle(in_arrivo)
     for line in sys.stdin:
         try:
             message = json.loads(line)
