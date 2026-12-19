@@ -54,18 +54,21 @@ final class Keys {
 }
 
 // The microphone from a key press to its release, as 16 kHz mono. No echo cancellation and no player:
-// nothing is speaking while the user dictates.
+// nothing is speaking while the user dictates. The engine and its tap are kept between dictations, stopped:
+// the microphone is closed, and the next press only has to start it (first audio 0.13 s after the press
+// instead of 0.17 s; the rest is the time the hardware takes to open).
 final class Recorder {
-    private var engine = AVAudioEngine()
+    private var engine: AVAudioEngine?
+    private var observer: NSObjectProtocol?
     private let lock = NSLock()
     private var samples = [Float]()
     private var peak: Float = 0
 
-    func start() throws {
-        engine = AVAudioEngine()
-        let input = engine.inputNode
+    private func build() throws -> AVAudioEngine {
+        let made = AVAudioEngine()
+        let input = made.inputNode
         guard let converter = InputConverter(input.outputFormat(forBus: 0)) else { throw Audio.AudioError.noInput }
-        lock.lock(); samples.removeAll(keepingCapacity: true); peak = 0; lock.unlock()
+        // No fixed format: the converter follows the buffers when the device changes.
         input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
             let chunk = converter.convert(buffer)
             guard let self, !chunk.isEmpty else { return }
@@ -75,8 +78,28 @@ final class Recorder {
             self.peak = rms
             self.lock.unlock()
         }
-        engine.prepare()
-        try engine.start()
+        made.prepare()
+        // Another microphone was plugged in or chosen: the next dictation starts from a fresh engine.
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: made,
+                                                          queue: .main) { [weak self] _ in self?.discard() }
+        engine = made
+        return made
+    }
+
+    private func discard() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
+    }
+
+    func start() throws {
+        lock.lock(); samples.removeAll(keepingCapacity: true); peak = 0; lock.unlock()
+        do { try (engine ?? build()).start() } catch {
+            discard()
+            try build().start()
+        }
     }
 
     var level: Double {
@@ -85,8 +108,7 @@ final class Recorder {
     }
 
     func stop() -> [Float] {
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        engine?.stop()
         lock.lock(); defer { lock.unlock() }
         return samples
     }
@@ -139,7 +161,9 @@ enum Paste {
 @MainActor final class Dictation {
     static let trustNotice = "Dettatura: consenti Voce in Impostazioni › Privacy e sicurezza › Accessibilità"
     var allowed: () -> Bool = { true }
-    var onState: ((String, Double) -> Void)?      // "recording", "transcribing", "off"
+    var onState: ((String, Double) -> Void)?      // "recording", "latched", "transcribing", "off"
+    static let longest: TimeInterval = 280        // the speech service takes five minutes at most
+    private var started = Date.distantPast
     var onText: ((String) -> Void)?
     var onNotice: ((String) -> Void)?
     var onDoubleEscape: (() -> Void)?
@@ -203,7 +227,7 @@ enum Paste {
     }
 
     private func key(_ code: UInt16) {
-        handle(hold?.other())
+        handle(hold?.other(escape: code == UInt16(kVK_Escape)))
         if code == UInt16(kVK_Escape), escape.press(at: ProcessInfo.processInfo.systemUptime) { onDoubleEscape?() }
     }
 
@@ -212,12 +236,15 @@ enum Paste {
         case .begin: begin()
         case .end: end()
         case .cancel: cancel()
+        case .latch: onState?("latched", recorder.level)
         case .none: break
         }
     }
 
-    // Recording starts with the press, so the first word is not lost. The sound and the capsule wait for the
-    // threshold: a Control-C must not beep.
+    // Recording and the capsule start with the press: nothing to wait for before speaking. Only the sound waits
+    // a tenth of a second, so that a quick Control-C does not beep. Whether it was a dictation at all is decided
+    // at the release (KeyHold): a tap or a shortcut cancels and the audio is thrown away.
+    static let soundAfter: TimeInterval = 0.1
     private func begin() {
         guard allowed(), !recording, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
@@ -230,19 +257,25 @@ enum Paste {
             return
         }
         recording = true
+        started = Date()
+        onState?("recording", 0)
+        let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.recording else { return }
+                self.onState?(self.hold?.latched == true ? "latched" : "recording", self.recorder.level)
+                // Left open and forgotten: write what there is instead of recording for ever.
+                if Date().timeIntervalSince(self.started) > Self.longest { self.hold?.reset(); self.end() }
+            }
+        }
+        meter = timer
+        RunLoop.main.add(timer, forMode: .common)
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.recording else { return }
             self.sound?.stop()
             self.sound?.play()
-            self.onState?("recording", 0)
-            let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { if let self, self.recording { self.onState?("recording", self.recorder.level) } }
-            }
-            self.meter = timer
-            RunLoop.main.add(timer, forMode: .common)
         }
         cue = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (hold?.threshold ?? 0.3), execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.soundAfter, execute: work)
     }
 
     func cancel() {

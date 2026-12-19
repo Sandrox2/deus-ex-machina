@@ -70,11 +70,27 @@ import ServiceManagement
     let anywayItem = NSMenuItem(title: "Ascolta comunque", action: #selector(listenAnyway), keyEquivalent: "")
     let infoItem = NSMenuItem(title: "Connessione…", action: nil, keyEquivalent: "")
     let startup = NSMenuItem(title: "Nuova sessione di Claude a voce", action: #selector(startAssistant), keyEquivalent: "n")
-    let dictationItem = NSMenuItem(title: "Dettatura: tieni premuto ⌃", action: #selector(toggleDictation), keyEquivalent: "")
+    let dictationItem = NSMenuItem(title: "Dettatura: tieni ⌃, o due tocchi per lasciarla aperta", action: #selector(toggleDictation), keyEquivalent: "")
     let loginItem = NSMenuItem(title: "Apri Voce all’avvio del Mac", action: #selector(toggleLogin), keyEquivalent: "")
     // Which engine transcribes depends on the language: fixed Italian or English waits about half a second for a model
     // that accepts a language, Automatic is Parakeet alone in a tenth of a second. The ears own the choice.
-    let languageItems: [(String, NSMenuItem)] = [("it", "Italiano"), ("auto", "Automatica · più veloce"), ("en", "English")].map {
+    static let languageNames = ["auto": "Automatica", "it": "Italiano", "en": "English"]
+    var engines: [String: String] = [:]
+    let languageNote = NSMenuItem(title: "La dettatura usa sempre Parakeet, su questo Mac", action: nil, keyEquivalent: "")
+    // Each row says who transcribes that choice and where: «Automatica · Parakeet, su questo Mac».
+    func languageTitle(_ code: String) -> String {
+        let name = Self.languageNames[code] ?? code
+        switch engines[code] {
+        case "parakeet": return name + " · Parakeet, su questo Mac (la più veloce)"
+        case "whisper": return name + " · Whisper, su questo Mac"
+        case "elevenlabs": return name + " · ElevenLabs, nel cloud"
+        case "openai": return name + " · OpenAI, nel cloud"
+        case "groq": return name + " · Groq, nel cloud"
+        case let other?: return name + " · " + other
+        case nil: return name
+        }
+    }
+    let languageItems: [(String, NSMenuItem)] = [("auto", "Automatica"), ("it", "Italiano"), ("en", "English")].map {
         let row = NSMenuItem(title: $0.1, action: #selector(chooseLanguage(_:)), keyEquivalent: "")
         row.representedObject = $0.0
         return ($0.0, row)
@@ -133,14 +149,17 @@ import ServiceManagement
         handsItem.toolTip = "Blocco d’emergenza: senza la spunta Claude non può agire sul Mac, in nessuna sessione."
         menu.addItem(handsItem)
         dictationItem.target = self
-        dictationItem.toolTip = "Senza una conversazione in ascolto: tieni premuto il tasto, parla, rilascia. Il testo viene scritto dove sta il cursore, trascritto su questo Mac."
+        dictationItem.toolTip = "Senza una conversazione in ascolto. Tieni premuto ⌃, parla, rilascia. Oppure due tocchi di ⌃, parla quanto vuoi, un altro tocco per finire (Esc annulla). Il testo viene scritto dove sta il cursore, trascritto da Parakeet su questo Mac."
         menu.addItem(dictationItem)
         loginItem.target = self
         menu.addItem(loginItem)
         let languageMenu = NSMenu()
         languageMenu.autoenablesItems = false
         for (_, row) in languageItems { row.target = self; languageMenu.addItem(row) }
-        let languageRow = NSMenuItem(title: "Lingua", action: nil, keyEquivalent: "")
+        languageMenu.addItem(.separator())
+        languageNote.isEnabled = false
+        languageMenu.addItem(languageNote)
+        let languageRow = NSMenuItem(title: "Lingua e trascrizione della conversazione", action: nil, keyEquivalent: "")
         languageRow.submenu = languageMenu
         menu.addItem(languageRow)
         let keys = NSMenuItem(title: shortcut?.registered == true ? "Scorciatoia    ⌃⌥Spazio" : "⌃⌥Spazio non disponibile", action: nil, keyEquivalent: "")
@@ -195,10 +214,14 @@ import ServiceManagement
         dictation.allowed = { [weak self] in self?.conversation == nil && self?.applied == false }
         dictation.onState = { [weak self] name, level in
             guard let self, self.conversation == nil else { return }
-            self.dictating = name == "recording" ? "Dettatura" : name == "transcribing" ? "Trascrivo…" : nil
-            self.activity = name == "recording" ? "input" : name == "transcribing" ? "ready" : "off"
+            let title = name == "recording" ? "Dettatura" : name == "latched" ? "Dettatura · ⌃ per finire"
+                : name == "transcribing" ? "Trascrivo…" : nil
+            let changed = title != self.dictating
+            self.dictating = title
+            self.activity = name == "recording" || name == "latched" ? "input" : name == "transcribing" ? "ready" : "off"
             self.amplitude = level
-            self.render()
+            // The level arrives twelve times a second: only the capsule follows it, the menu changes with the state.
+            if changed { self.render() } else { self.capsule.update(self.label, activity: self.activity, wantsMic: self.conversing, level: level) }
         }
         dictation.onText = { [weak self] text in
             self?.notice = nil
@@ -373,6 +396,7 @@ import ServiceManagement
             modelFailed = s?["errore"] as? Bool == true
             if let chosen = s?["lingua"] as? String { language = chosen }
             languages = s?["lingue"] as? [String] ?? []
+            engines = s?["motori"] as? [String: String] ?? [:]
             // Dictation needs Parakeet even when no Claude session has started it.
             if s == nil && dictation.enabled { Ears.start() }
             if dictation.enabled { dictation.listen() }
@@ -532,6 +556,7 @@ import ServiceManagement
         loginItem.state = opensAtLogin ? .on : .off
         for (code, row) in languageItems {
             row.state = code == language ? .on : .off
+            row.title = languageTitle(code)
             row.isEnabled = languages.contains(code)
         }
         micItem.state = conversing ? .on : .off

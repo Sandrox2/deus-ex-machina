@@ -131,4 +131,24 @@ precondition(KeyHold("none") == nil && KeyHold("rightOption")!.code == 61)
 var escape = DoubleEscape()
 precondition(!escape.press(at: 1) && escape.press(at: 1.6))
 precondition(!escape.press(at: 1.9) && !escape.press(at: 3.5) && escape.press(at: 4.2))  // the third starts a new pair
-print("OK: dictation key held alone, tap, shortcut, other modifiers, double Escape")
+// Two taps leave dictation open until the next tap.
+hold = KeyHold("leftControl")!
+precondition(hold.modifier(59, flags: control, at: 100) == .begin)
+precondition(hold.modifier(59, flags: 0, at: 100.1) == .cancel && !hold.latched)        // first tap: nothing yet
+precondition(hold.modifier(59, flags: control, at: 100.3) == .begin)                    // recording starts here
+precondition(hold.modifier(59, flags: 0, at: 100.4) == .latch && hold.latched)          // second tap: stays open
+precondition(hold.other() == nil && hold.latched)                                       // typing meanwhile is fine
+precondition(hold.modifier(59, flags: control, at: 130) == nil)
+precondition(hold.other() == nil)                                                       // Control-C while dictating
+precondition(hold.modifier(59, flags: 0, at: 130.2) == nil && hold.latched)             // ...is not the closing tap
+precondition(hold.modifier(59, flags: control, at: 140) == nil)
+precondition(hold.modifier(59, flags: 0, at: 140.1) == .end && !hold.latched)           // a lone tap closes it
+precondition(hold.modifier(59, flags: control, at: 200) == .begin && hold.modifier(59, flags: 0, at: 200.1) == .cancel)
+precondition(hold.modifier(59, flags: control, at: 201) == .begin)                      // too late for a double tap
+precondition(hold.modifier(59, flags: 0, at: 201.1) == .cancel && !hold.latched)
+precondition(hold.modifier(59, flags: control, at: 201.3) == .begin && hold.modifier(59, flags: 0, at: 201.4) == .latch)
+precondition(hold.other(escape: true) == .cancel && !hold.latched)                      // Escape throws it away
+precondition(hold.modifier(59, flags: control, at: 300) == .begin && hold.modifier(59, flags: 0, at: 300.1) == .cancel)
+precondition(hold.other() == nil)                                                       // a key between two taps
+precondition(hold.modifier(59, flags: control, at: 300.3) == .begin && hold.modifier(59, flags: 0, at: 300.4) == .cancel)
+print("OK: dictation key held alone, tap, shortcut, other modifiers, double Escape, two taps to keep it open")

@@ -1,10 +1,12 @@
 import Foundation
 
-// A modifier key held alone. Dictation runs between its press and its release.
+// A modifier key used alone starts dictation, in two ways:
+// held, speak, released: dictation runs between the press and the release;
+// tapped twice: dictation stays open, hands free, until the key is tapped once more (Escape discards it).
 // The key also lives inside shortcuts (Control-C, Control-click, Control-Option-Space): any other key, modifier
-// or mouse button while it is down means a shortcut, and a release before the threshold means a tap. Both cancel.
+// or mouse button while it is down means a shortcut, and a single short tap means nothing. Both cancel.
 struct KeyHold {
-    enum Event: Equatable { case begin, end, cancel }
+    enum Event: Equatable { case begin, end, cancel, latch }
     // Virtual key code, the device bit that tells left from right, and the generic modifier bit.
     static let keys: [String: (code: UInt16, device: UInt64, generic: UInt64)] = [
         "leftControl": (59, 0x1, 0x40000), "rightControl": (62, 0x2000, 0x40000),
@@ -16,8 +18,12 @@ struct KeyHold {
     let code: UInt16
     let device: UInt64
     let generic: UInt64
-    let threshold: TimeInterval
+    let threshold: TimeInterval          // held at least this long: a dictation; less: a tap
+    let doubleTap: TimeInterval = 0.4    // from the end of the first tap to the second press
     private var since: TimeInterval?
+    private var tapped: TimeInterval?
+    private(set) var latched = false
+    private var closing = false          // the key is down again while latched: its lone release ends the dictation
     var holding: Bool { since != nil }
 
     init?(_ name: String, threshold: TimeInterval = 0.3) {
@@ -29,29 +35,55 @@ struct KeyHold {
     // A modifier went down or up. `changed` is its key code, `flags` the state after the change.
     mutating func modifier(_ changed: UInt16, flags: UInt64, at now: TimeInterval) -> Event? {
         if changed != code {
+            if latched { closing = false; return nil }
             guard since != nil else { return nil }
             since = nil
+            tapped = nil
             return .cancel
         }
         let pressed = flags & device != 0
+        let alone = flags & Self.modifiers & ~generic == 0
+        if latched {
+            if pressed { closing = alone; return nil }
+            guard closing else { return nil }
+            closing = false
+            latched = false
+            return .end
+        }
         if pressed && since == nil {
-            if flags & Self.modifiers & ~generic != 0 { return nil }   // pressed as part of a shortcut
+            guard alone else { return nil }   // pressed as part of a shortcut
             since = now
             return .begin
         }
         if !pressed, let start = since {
             since = nil
-            return now - start >= threshold ? .end : .cancel
+            if now - start >= threshold { tapped = nil; return .end }
+            if let before = tapped, start - before <= doubleTap {
+                tapped = nil
+                latched = true
+                return .latch                 // second tap: the recording begun at its press goes on
+            }
+            tapped = now
+            return .cancel
         }
         return nil
     }
 
-    // Any other key or a mouse button.
-    mutating func other() -> Event? {
+    // Any other key or a mouse button. While latched the user may type and click; only Escape discards.
+    mutating func other(escape: Bool = false) -> Event? {
+        if latched {
+            closing = false
+            guard escape else { return nil }
+            latched = false
+            return .cancel
+        }
+        tapped = nil
         guard since != nil else { return nil }
         since = nil
         return .cancel
     }
+
+    mutating func reset() { since = nil; tapped = nil; latched = false; closing = false }
 }
 
 // Escape twice within a second: stop. Three presses are one stop and the start of a new pair.

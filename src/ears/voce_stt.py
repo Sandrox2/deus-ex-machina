@@ -139,8 +139,9 @@ def rifinisci(testo):
     return re.sub(r"\b(?:v[uìi]?\s*p[iì]?\s*(?:enne|enna|n))\b", "VPN", testo, flags=re.I)
 
 
-def motore() -> str:
-    """Chi trascrive adesso la frase finita: uno solo, mai due da aspettare."""
+def motore(di: "str | None" = None) -> str:
+    """Chi trascrive la frase finita con quella lingua (senza argomento: quella scelta adesso). Uno solo, mai due."""
+    lingua = di or globals()["lingua"]
     if lingua == "auto":
         return "parakeet" if LOCALE else "cloud" if SERVIZIO else "nessuno"
     if SERVIZIO:
@@ -320,6 +321,8 @@ class Gestore(BaseHTTPRequestHandler):
             m = motore()
             self._json({"pronto": pronto(), "note_live": True, "revision": SOURCE_REVISION,
                         "lingua": lingua, "lingue": lingue_disponibili(),
+                        # Per ogni lingua chi trascrive e dove: il menu lo scrive accanto a ciascuna scelta.
+                        "motori": {l: SERVIZIO["nome"] if motore(l) == "cloud" else motore(l) for l in lingue_disponibili()},
                         "trascrizione": SERVIZIO["nome"] if m == "cloud" else m,
                         "errore": bool(ERRORE_CONFIG) or (m == "parakeet" and errore_caricamento)
                                   or (m == "cloud" and not pronto())})
