@@ -423,8 +423,8 @@ def avvia_pagina():
 
 
 mcp = FastMCP("voce", instructions=(
-    f"Modalità conversazione a voce con {NOME}. Regole complete nella skill «voce»: caricala prima di iniziare. "
-    "Quando chiede di parlare a voce: voce_apri, poi voce_ascolta. voce_apri funziona in qualsiasi sessione, "
+    f"Modalità conversazione a voce con {NOME}. Non caricare la skill «voce» per partire: le regole che servono sono qui. "
+    "Quando chiede di parlare a voce: voce_apri e basta, ascolta già la prima frase (poi voce_ascolta o voce_rispondi). voce_apri funziona in qualsiasi sessione, "
     "anche a metà di un lavoro: prende la voce dalla sessione che la tiene. «Chiudi la voce»: voce_chiudi. "
     "Ogni frase arriva con una riga [Scena …]: è ciò che c'era sullo schermo mentre parlava (app davanti, "
     "finestra, elemento a fuoco, selezione, scheda di Safari). Parti da lì invece di guardare prima, e usala "
@@ -491,14 +491,20 @@ def apri_interfaccia():
 
 
 @mcp.tool()
-async def voce_apri() -> str:
-    """Avvia Parakeet e apre Voce.app se installata, altrimenti Safari. Voce.app avvia il microfono al primo avvio, rispettando la pausa."""
+async def voce_apri(attesa_secondi: int = 240) -> str:
+    """Avvia Parakeet, apre Voce.app (o Safari) e ascolta già la prima frase: non serve chiamare voce_ascolta subito dopo.
+    Voce.app avvia il microfono al primo avvio, rispettando la pausa."""
     avvia_orecchie()
     try:
         await asyncio.to_thread(avvia_pagina)
     except RuntimeError as ex:
         return str(ex)
-    return await asyncio.to_thread(apri_interfaccia) + " Ora chiama voce_ascolta."
+    aperta = await asyncio.to_thread(apri_interfaccia)
+    registra("apri_fatto")
+    testo = await prendi_frasi(attesa_secondi)
+    if ceduta.is_set():
+        return CEDUTA
+    return f"{aperta} {NOME} (a voce): {testo}" if testo is not None else f"{aperta} {NESSUNA}"
 
 
 @mcp.tool()

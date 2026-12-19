@@ -396,7 +396,7 @@ def scorri(giu=True, quanti=8):
         return {"gestita": False}
     # Il centro della finestra, spostato a destra: fuori dalla barra laterale.
     x, y = int(w["bounds"]["width"] * 0.6), int(w["bounds"]["height"] * 0.55)
-    r = mani_lento("run_steps", pid=w["pid"], window_id=w["window_id"], session="voce-veloce", delivery_mode="foreground",
+    r = mani_lento("run_steps", pid=w["pid"], window_id=w["window_id"], session="voce-veloce",
              steps=[{"scroll": {"direction": "down" if giu else "up", "amount": quanti, "x": x, "y": y}}])
     return {"gestita": True, "azione": "scroll"} if r.get("ok") else {"gestita": False}
 

@@ -58,6 +58,7 @@ resources:
     - { bundle_id: com.readdle.SparkDesktop.appstore, launch: true, windows: all }
     - { bundle_id: com.apple.MobileSMS, launch: true, windows: all }
     - { bundle_id: notion.id, launch: true, windows: all }
+    - { bundle_id: com.apple.SoftwareUpdateNotificationManager, launch: false, windows: all }
 
   desktop:
     display: true

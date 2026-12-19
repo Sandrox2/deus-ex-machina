@@ -108,8 +108,11 @@ def scorri_safari(wid=None, direzione="down", quanti=10):
         win = next(w for w in elenco["windows"] if w["window_id"] == primo and w["z_index"] == 0)
         if "Voce · Claude" in win["title"]:
             return {"gestita": True, "avviso": "La scheda Voce è riservata al microfono."}
+        # Rotellina in un punto della pagina, in background: 0,15 s contro 1,3 s in primo piano, e arriva
+        # dove la tastiera no (lo scroll da tastiera su Safari spesso non si muove). Punto spostato a destra: fuori dalla barra laterale.
+        x, y = int(win["bounds"]["width"] * 0.6), int(win["bounds"]["height"] * 0.55)
         esito = chiama("run_steps", pid=win["pid"], window_id=primo, session="voce-live",
-                       delivery_mode="foreground", steps=[{"scroll":{"direction":direzione,"amount":quanti}}])
+                       steps=[{"scroll": {"direction": direzione, "amount": quanti, "x": x, "y": y}}])
         if esito.get("ok"):
             return {"gestita": True, "azione": "scroll"}
     except (ValueError, KeyError, OSError, StopIteration, subprocess.SubprocessError):

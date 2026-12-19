@@ -24,8 +24,8 @@ Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (me
 ## Il giro
 
 1. Se hai un'altra modalità che legge le risposte ad alta voce, spegnila: sennò parlano in due.
-2. `voce_apri`: apre Voce.app se installata o la pagina in Safari. Voce.app avvia il microfono al lancio dopo il consenso. L'interruttore della capsula e Ctrl+Opzione+Spazio accendono e spengono la voce. Durante una call di un'altra app Voce va in pausa da sola e riprende alla fine: se apri tu il link di una call, dì prima quello che c'è da dire e poi apri, perché da lì l'utente non ti sente e tu non senti lui; resta in `voce_ascolta`. In Safari preme **Parla**. Rispetta sempre la pausa.
-3. `voce_ascolta`: aspetta la prima frase.
+2. `voce_apri` (ascolta già la prima frase: un solo passo, niente `voce_ascolta` subito dopo; la skill non serve per partire): apre Voce.app se installata o la pagina in Safari. Voce.app avvia il microfono al lancio dopo il consenso. L'interruttore della capsula e Ctrl+Opzione+Spazio accendono e spengono la voce. Durante una call di un'altra app Voce va in pausa da sola e riprende alla fine: se apri tu il link di una call, dì prima quello che c'è da dire e poi apri, perché da lì l'utente non ti sente e tu non senti lui; resta in `voce_ascolta`. In Safari preme **Parla**. Rispetta sempre la pausa.
+3. `voce_ascolta`: dalla seconda volta in poi aspetta la frase (la prima l'ha già data `voce_apri`).
 4. Ogni frase ricevuta è un messaggio dell'utente in chat: stesse regole del tuo `CLAUDE.md`, stessi strumenti, stesse conferme.
 5. **Comando visibile sul Mac riuscito → `voce_ascolta()` in silenzio.** Quando serve parlare, `voce_rispondi(testo)` dice la risposta e aspetta già la frase dopo.
 6. Se `voce_ascolta` o `voce_rispondi` tornano senza frase («nessuna frase in questo intervallo»), si richiama `voce_ascolta`: L'utente sta pensando, non ha chiuso.
