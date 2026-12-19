@@ -39,7 +39,7 @@ The installer accepts only a clean main branch that matches GitHub. It builds an
 
 With nothing going on the capsule is a dot at the top of the screen: teal when a press of the dictation key would be heard, grey otherwise. It opens by itself for a conversation, a dictation, a caption or a message that needs reading, and under the pointer. Conversation is orange, Claude speaking purple, dictation teal.
 
-The menu shows the state, then *Accendi / Spegni Voce*, *Nuova sessione di Claude a voce*, *Mani: controllo del Mac* and *Conversazione e dettati*. What is set once lives under **Impostazioni**: dictation, transcription, opening at login, the capsule, the audio test, reconnecting, the shortcut and the installed version.
+The menu shows the state, then *Accendi / Spegni Voce*, *Nuova sessione di Claude a voce*, *Mani: controllo del Mac*, *Conversazione e dettati* and **Appunti**: *Copia l’ultimo dettato* on top, then the last fifteen dictations with their time, one click to copy any of them, and the full list in the window. What is set once lives under **Impostazioni**: dictation, transcription, opening at login, the capsule, the audio test, reconnecting, the shortcut and the installed version.
 
 ## Dictation without a session
 

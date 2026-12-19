@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Copy a dictation from the menu. *Appunti* puts *Copia l’ultimo dettato* one click away and lists the fifteen before it with their time; a click copies, and the last row opens the full list.
 - Stay out of the way. With nothing going on the capsule shrinks to a dot, teal when dictation is ready, and opens for a conversation, a dictation, a caption, a message or the pointer. Dictation has its own colour, teal, where a conversation is orange.
 - Keep the last dictations. The **Dettati** tab of the Voce window lists the last fifty, a click copies one and *Svuota* deletes them. They used to be gone when the app closed. They are stored in the user's Library on this Mac, readable by the user only, and still never reach the service log or a Claude session.
 - Shorten the menu to the state and four actions; dictation, transcription, login, the capsule, the audio test, reconnecting and the version moved under *Impostazioni*.

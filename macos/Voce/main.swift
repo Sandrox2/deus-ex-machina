@@ -2,7 +2,58 @@ import Cocoa
 import AVFoundation
 import ServiceManagement
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    // Appunti: the last dictation one click away, and the ones before it. Filled each time the menu opens.
+    let notesMenu = NSMenu()
+    static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "it_IT")
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === notesMenu else { return }
+        menu.removeAllItems()
+        let items = history.store.items
+        guard let latest = items.first else {
+            let none = NSMenuItem(title: "Nessun dettato", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            menu.addItem(none)
+            return
+        }
+        let first = NSMenuItem(title: "Copia l’ultimo dettato", action: #selector(copyDictation(_:)), keyEquivalent: "c")
+        first.keyEquivalentModifierMask = [.command, .shift]
+        first.target = self
+        first.representedObject = latest.text
+        first.toolTip = latest.text
+        menu.addItem(first)
+        menu.addItem(.separator())
+        for item in items.prefix(15) {
+            let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+            let short = text.count > 58 ? String(text.prefix(57)) + "…" : text
+            let day = Calendar.current.isDateInToday(item.at) ? "" : Entry.stamp.string(from: item.at).components(separatedBy: " · ").first! + "  "
+            let row = NSMenuItem(title: day + Self.clock.string(from: item.at) + "   " + short, action: #selector(copyDictation(_:)), keyEquivalent: "")
+            row.target = self
+            row.representedObject = item.text
+            row.toolTip = text
+            menu.addItem(row)
+        }
+        menu.addItem(.separator())
+        let all = NSMenuItem(title: items.count > 15 ? "Tutti i \(items.count) dettati…" : "Apri l’elenco…", action: #selector(showDictations), keyEquivalent: "")
+        all.target = self
+        menu.addItem(all)
+    }
+    @objc func copyDictation(_ sender: NSMenuItem) {
+        guard let text = sender.representedObject as? String else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        capsule.caption("Copiato negli appunti", final: true, accent: true)
+    }
+    @objc func showDictations() {
+        history.tabs.selectedSegment = 1
+        history.choose()
+        show()
+    }
     var capsule: Capsule!
     var shortcut: Shortcut?
     var amplitude = 0.0
@@ -147,6 +198,12 @@ import ServiceManagement
         handsItem.toolTip = "Blocco d’emergenza: senza la spunta Claude non può agire sul Mac, in nessuna sessione."
         menu.addItem(handsItem)
         add(menu, "Conversazione e dettati", #selector(toggle))
+        let notesRow = NSMenuItem(title: "Appunti", action: nil, keyEquivalent: "")
+        notesRow.toolTip = "Gli ultimi dettati: un clic li copia."
+        notesMenu.delegate = self
+        notesMenu.autoenablesItems = false
+        notesRow.submenu = notesMenu
+        menu.addItem(notesRow)
         dictationItem.target = self
         dictationItem.toolTip = "Senza una conversazione in ascolto. Tieni premuto ⌃, parla, rilascia. Oppure due tocchi di ⌃, parla quanto vuoi, un altro tocco per finire (Esc annulla). Il testo viene scritto dove sta il cursore, trascritto da Parakeet su questo Mac."
         settings.addItem(dictationItem)
