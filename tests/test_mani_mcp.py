@@ -1,4 +1,5 @@
-"""The Mani bridge refuses tool calls while switched off and survives a restart of the driver proxy."""
+"""The Mani bridge refuses tool calls while switched off, survives a restart of the driver proxy and stops before
+a step that cannot be undone."""
 import json
 import os
 import subprocess
@@ -11,12 +12,26 @@ BRIDGE = Path(__file__).resolve().parents[1] / "src/hands/mani_mcp.py"
 # A stand-in for `cua-driver mcp`: answers every request, and exits without answering the tool "die".
 FAKE = r'''
 import json, sys
+TREE = {"app_name": "Safari", "pid": 4242, "window_id": 7, "snapshot_id": "s0000000a", "tree_markdown":
+        '- [0] AXWindow "Domanda"\n  - [5] AXButton "Invia domanda" [actions=[press]]\n'
+        '  - [6] AXButton "Salva bozza" [actions=[press]]\n  - [7] AXTextField "Invia a" = "" [actions=[press]]\n'}
 for line in sys.stdin:
     m = json.loads(line)
-    if m.get("params", {}).get("name") == "die":
+    params = m.get("params", {})
+    if params.get("name") == "die":
         sys.exit(0)
-    if "id" in m:
-        print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": {"echo": m["method"]}}), flush=True)
+    if "id" not in m:
+        continue
+    if m["method"] == "tools/list":
+        result = {"tools": [{"name": "click", "inputSchema": {"type": "object", "properties": {}}},
+                            {"name": "list_windows", "inputSchema": {"type": "object", "properties": {}}}]}
+    elif params.get("name") == "get_window_state":
+        result = {"content": [{"type": "text", "text": json.dumps(TREE)}]}
+    else:
+        result = {"echo": m["method"]}
+        if "arguments" in params:
+            result["args"] = params["arguments"]
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": result}), flush=True)
 '''
 
 
@@ -53,7 +68,7 @@ class BridgeTest(unittest.TestCase):
         refused = self.ask("tools/call", name="click")["result"]
         self.assertTrue(refused["isError"])
         self.assertIn("bloccate", refused["content"][0]["text"])
-        self.assertEqual(self.ask("tools/list")["result"], {"echo": "tools/list"})  # still connected while off
+        self.assertIn("tools", self.ask("tools/list")["result"])  # still connected while off
 
         self.off.unlink()
         self.assertEqual(self.ask("tools/call", name="click")["result"], {"echo": "tools/call"})
@@ -62,6 +77,39 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue(dropped["isError"])
         # A new proxy is started, the handshake replayed without a second answer to the client.
         self.assertEqual(self.ask("tools/call", name="click")["result"], {"echo": "tools/call"})
+
+
+    def refused(self, name, **arguments):
+        result = self.ask("tools/call", name=name, arguments=arguments)["result"]
+        return result.get("isError") and "non si annulla" in result["content"][0]["text"]
+
+    def test_irreversible_steps(self):
+        self.ask("initialize")
+        tools = {t["name"]: t for t in self.ask("tools/list")["result"]["tools"]}
+        self.assertIn("conferma_utente", tools["click"]["inputSchema"]["properties"])
+        self.assertNotIn("conferma_utente", tools["list_windows"]["inputSchema"]["properties"])
+
+        self.ask("tools/call", name="get_window_state", arguments={"pid": 4242, "window_id": 7})
+        self.assertTrue(self.refused("click", element_token="s0000000a:5"))
+        self.assertFalse(self.refused("click", element_token="s0000000a:6"))
+        self.assertFalse(self.refused("click", element_token="s0000000a:7"))   # a text field, whatever its name
+        self.assertFalse(self.refused("click", element_token="s0000ffff:5"))   # a read the bridge never saw
+        confirmed = self.ask("tools/call", name="click",
+                             arguments={"element_token": "s0000000a:5", "conferma_utente": True})["result"]
+        self.assertEqual(confirmed["args"], {"element_token": "s0000000a:5"})  # the flag is not passed on
+
+        self.assertTrue(self.refused("run_steps", steps=[
+            {"set_value": {"app": "Safari", "role": "textfield", "name": "Oggetto", "value": "x"}},
+            {"click": {"role": "button", "name": "Conferma e invia"}}]))
+        self.assertTrue(self.refused("run_steps", steps=[{"tool": "click", "args": {"element_token": "s0000000a:5"}}]))
+        self.assertFalse(self.refused("run_steps", steps=[{"click": {"role": "button", "name": "Cancella filtri"}}]))
+        self.assertTrue(self.refused("invoke_menu", pid=1, path=["File", "Sposta nel cestino"]))
+        self.assertFalse(self.refused("invoke_menu", pid=1, path=["File", "Salva"]))
+        self.assertTrue(self.refused("run_steps", app="Spark", steps=[{"hotkey": {"keys": ["cmd", "return"]}}]))
+        self.assertTrue(self.refused("type_text", app="Messaggi", text="a domani\n"))
+        self.assertFalse(self.refused("type_text", app="Messaggi", text="a domani"))
+        self.assertTrue(self.refused("press_key", app="Messages", key="return"))
+        self.assertFalse(self.refused("press_key", app="Note", key="return"))
 
 
 if __name__ == "__main__":
