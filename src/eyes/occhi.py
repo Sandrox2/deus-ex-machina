@@ -285,7 +285,27 @@ def elenca(nome, candidati):
         for i, c in enumerate(candidati, 1))
 
 
+def fotografa_schermo(percorso, lato=1600):
+    """Tutto lo schermo, barra dei menu compresa, con screencapture. True se il file c'è."""
+    subprocess.run(["/usr/sbin/screencapture", "-x", "-t", "jpg", str(percorso)],
+                   capture_output=True, timeout=4)
+    if not (Path(percorso).is_file() and Path(percorso).stat().st_size > 0):
+        return False
+    subprocess.run(["/usr/bin/sips", "-Z", str(lato), str(percorso)], capture_output=True, timeout=4)
+    return True
+
+
 def fotografa(percorso, lato=1000):
+    """Immagine dello schermo intero; se non riesce, della finestra davanti dal driver delle mani."""
+    try:
+        if fotografa_schermo(percorso):
+            return True
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return fotografa_finestra(percorso, lato)
+
+
+def fotografa_finestra(percorso, lato=1000):
     """Immagine della finestra davanti, presa dal driver delle mani. True se il file c'è."""
     r = subprocess.run([CUA, "call", "--socket", str(SOCK), "list_windows",
                         json.dumps({"on_screen_only": True, "session": "occhi"})],
