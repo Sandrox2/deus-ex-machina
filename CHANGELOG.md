@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Scroll in Safari again. The window the driver listed was required to be exactly on top (`z_index` 0); with the capsule or a dialog above it the lookup failed and the capsule said *Scorrimento non verificato* while nothing moved. The topmost Safari window is used now and the reason of a failure goes to the service log.
 - See the whole screen. `voce_guarda` with an image used to photograph only the front window through the Mani driver and often answered "Immagine non disponibile"; the menu bar, the Dock and the other windows were never visible. It now takes the full screen with `screencapture` and falls back to the front window only if that fails.
 - Copy a dictation from the menu. *Appunti* puts *Copia l’ultimo dettato* one click away and lists the fifteen before it with their time; a click copies, and the last row opens the full list.
 - Stay out of the way. With nothing going on the capsule shrinks to a dot, teal when dictation is ready, and opens for a conversation, a dictation, a caption, a message or the pointer. Dictation has its own colour, teal, where a conversation is orange.

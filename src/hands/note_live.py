@@ -136,18 +136,21 @@ def scorri_safari(wid=None, direzione="down", quanti=10):
             return json.loads(subprocess.check_output(driver + [nome, json.dumps(args)], timeout=3))
 
         elenco = chiama("list_windows", app="Safari", on_screen_only=True)
-        win = next(w for w in elenco["windows"] if w["window_id"] == primo and w["z_index"] == 0)
+        # Il numero di finestra di AppleScript non è quello del driver: si prende la finestra a schermo di Safari
+        # più in alto (z_index più basso), senza pretendere che sia proprio la zero.
+        win = min((w for w in elenco["windows"] if w.get("layer", 0) == 0 and w.get("z_index") is not None),
+                  key=lambda w: w["z_index"])
         if "Voce · Claude" in win["title"]:
             return {"gestita": True, "avviso": "La scheda Voce è riservata al microfono."}
         # Rotellina in un punto della pagina, in background: 0,15 s contro 1,3 s in primo piano, e arriva
         # dove la tastiera no (lo scroll da tastiera su Safari spesso non si muove). Punto spostato a destra: fuori dalla barra laterale.
         x, y = int(win["bounds"]["width"] * 0.6), int(win["bounds"]["height"] * 0.55)
-        esito = chiama("run_steps", pid=win["pid"], window_id=primo, session="voce-live",
+        esito = chiama("run_steps", pid=win["pid"], window_id=win["window_id"], session="voce-live",
                        steps=[{"scroll": {"direction": direzione, "amount": quanti, "x": x, "y": y}}])
         if esito.get("ok"):
             return {"gestita": True, "azione": "scroll"}
-    except (ValueError, KeyError, OSError, StopIteration, subprocess.SubprocessError):
-        pass
+    except (ValueError, KeyError, OSError, StopIteration, subprocess.SubprocessError) as e:
+        print(f"scorri_safari: {type(e).__name__} {str(e)[:120]}", file=_sys.stderr)
     return {"gestita": True, "avviso": "Scorrimento non verificato."}
 
 
