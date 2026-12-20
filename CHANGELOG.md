@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Look before searching. When a name is not among the on-screen elements, the voice instructions and skill now say to read the screen image first (titles in thumbnails, text in pictures) and to search only if the image does not show it either.
 - Scroll in Safari again. The window the driver listed was required to be exactly on top (`z_index` 0); with the capsule or a dialog above it the lookup failed and the capsule said *Scorrimento non verificato* while nothing moved. The topmost Safari window is used now and the reason of a failure goes to the service log.
 - See the whole screen. `voce_guarda` with an image used to photograph only the front window through the Mani driver and often answered "Immagine non disponibile"; the menu bar, the Dock and the other windows were never visible. It now takes the full screen with `screencapture` and falls back to the front window only if that fails.
 - Copy a dictation from the menu. *Appunti* puts *Copia l’ultimo dettato* one click away and lists the fifteen before it with their time; a click copies, and the last row opens the full list.

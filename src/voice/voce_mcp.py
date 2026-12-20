@@ -448,7 +448,7 @@ mcp = FastMCP("voce", instructions=(
     "dice anche se è già a schermo: «a schermo per «X»: 1) link «…»» vuol dire che è lì, e si preme quello con mani "
     "(get_window_state con query, poi click sul suo elemento) invece di cercarlo; se i candidati sono più di uno e "
     "non è chiaro quale, chiedi quale numerandoli («uno… due…») e prendi «il secondo», «due» o una parola del titolo "
-    "come risposta. Si cerca sul web o altrove solo se la riga dice «a schermo niente» o se non c'è. "
+    "come risposta. Se la riga dice «a schermo niente» o non c'è, prima guarda: voce_guarda(immagine=True) e leggi ciò che c'è (titoli nelle miniature, testo nelle immagini); si cerca sul web o altrove solo se nemmeno l'immagine lo mostra. "
     "Prima di dire che un'azione è riuscita chiama voce_guarda: mai riferire un esito che non hai visto. "
     f"Ogni frase ricevuta vale come un messaggio di {NOME} in chat. "
     "Comandi sul Mac, anche con strumenti diretti: esegui in silenzio, verifica, poi chiama direttamente "
