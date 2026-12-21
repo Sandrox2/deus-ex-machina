@@ -18,7 +18,7 @@ Open **Voce.app** to launch Claude Code in a Terminal tab and start native audio
 
 <img src="docs/capsule.png" alt="Voce waiting, listening with a live caption, speaking, paused during a call and switched off" width="420">
 
-The switch in the capsule turns voice on and off: off means no listening and no speech. Mani keeps working for any Claude session and has its own emergency stop in the menu. **Control + Option + Space** flips it from any app. The capsule shows your live microphone level and what it understood as you speak, turns purple when Claude speaks, and pauses by itself while another app is using the microphone for a call. Click the speech bubble for the conversation. The macOS app and Safari share the same local voice service.
+The switch in the capsule turns voice on and off: off means no listening and no speech. Mani, with its eyes (`guarda`, the scene and a picture of the screen), keeps working for any Claude session, with or without voice, and has its own emergency stop in the menu. **Control + Option + Space** flips it from any app. The capsule shows your live microphone level and what it understood as you speak, turns purple when Claude speaks, and pauses by itself while another app is using the microphone for a call. Click the speech bubble for the conversation. The macOS app and Safari share the same local voice service.
 
 [Build Voce.app](docs/MAC.md) · [See the latest changes](CHANGELOG.md)
 
@@ -35,7 +35,7 @@ The first version had **2,148 lines of runtime code, two MCP servers, two skills
 
 **MCP servers give Claude tools. Skills teach Claude when to use them.** The [Voce skill](skills/voce/SKILL.md) keeps the conversation going, checks for corrections and skips spoken acknowledgements after visible actions. The [Mani skill](skills/mani/SKILL.md) teaches Claude how to select a window, perform a gesture and check the result.
 
-The repository includes the Voce MCP server and the launcher and permission manifest for the Mani MCP server. [Cua Driver](https://github.com/trycua) provides the Mani server executable and is installed separately.
+The repository includes the Voce MCP server and the launcher and bridge of the Mani MCP server. [Cua Driver](https://github.com/trycua) provides the Mani server executable and is installed separately.
 
 ## Why some commands feel instant
 
@@ -98,7 +98,7 @@ cd deus-ex-machina
 python3 scripts/setup.py --prepare
 ```
 
-Review your local settings and the apps in the permissions manifest. Then run the checks and register both MCP servers.
+Review your local settings: Mani can operate any app the macOS permissions allow, see [Setup](docs/SETUP.md) to limit them. Then run the checks and register both MCP servers.
 
 ```bash
 python3 scripts/setup.py --check

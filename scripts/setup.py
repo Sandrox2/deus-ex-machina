@@ -14,7 +14,6 @@ SKILLS = HOME / ".claude/skills"
 FILES = {
     HOME / ".config/deus-ex-machina/.env": ROOT / "config/env.example",
     ROOT / "config/config.json": ROOT / "config/config.example.json",
-    HOME / ".cua-driver/manifest-mani.yaml": ROOT / "config/manifest-mani.example.yaml",
 }
 
 
@@ -122,7 +121,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.prepare:
         prepare()
-        print("Review the app manifest and settings before --install.")
+        print("Review the settings before --install.")
     else:
         errors = list(issues(require_installed=args.check_installed))
         if errors:

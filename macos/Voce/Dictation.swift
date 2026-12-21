@@ -167,6 +167,10 @@ enum Paste {
     var onText: ((String) -> Void)?
     var onNotice: ((String) -> Void)?
     var onDoubleEscape: (() -> Void)?
+    // While a conversation is on the same key is push to talk. It works even with dictation switched off.
+    var conversing: () -> Bool = { false }
+    var onTalk: ((KeyHold.Event, Bool) -> Void)?
+    private var talk = KeyHold("leftControl")!
     private var hold: KeyHold?
     private var escape = DoubleEscape()
     private let keys = Keys()
@@ -197,13 +201,14 @@ enum Paste {
     init() {
         keys.onModifier = { [weak self] code, flags in MainActor.assumeIsolated { self?.modifier(code, flags) } }
         keys.onKey = { [weak self] code in MainActor.assumeIsolated { self?.key(code) } }
-        keys.onMouse = { [weak self] in MainActor.assumeIsolated { self?.handle(self?.hold?.other()) } }
+        keys.onMouse = { [weak self] in MainActor.assumeIsolated { self?.other() } }
     }
 
     // "none" switches dictation off. Escape twice keeps working either way.
     func use(key name: String) {
         cancel()
         hold = KeyHold(name)
+        talk = KeyHold(name) ?? KeyHold("leftControl")!
     }
 
     // Called at launch and on every check. Asks once for Accessibility, which covers both hearing the key and
@@ -223,11 +228,23 @@ enum Paste {
     }
 
     private func modifier(_ code: UInt16, _ flags: UInt64) {
-        handle(hold?.modifier(code, flags: flags, at: ProcessInfo.processInfo.systemUptime))
+        let now = ProcessInfo.processInfo.systemUptime
+        guard talks else { talk.reset(); handle(hold?.modifier(code, flags: flags, at: now)); return }
+        hold?.reset()
+        guard let event = talk.modifier(code, flags: flags, at: now) else { return }
+        if event == .latch { talk.reset() }      // here two taps are a choice, not a recording left open
+        onTalk?(event, event == .cancel && code == talk.code)
+    }
+    // A dictation already open is finished as a dictation, even if a conversation starts meanwhile.
+    private var talks: Bool { conversing() && !recording }
+
+    private func other(escape: Bool = false) {
+        guard talks else { handle(hold?.other(escape: escape)); return }
+        if let event = talk.other(escape: escape) { onTalk?(event, false) }
     }
 
     private func key(_ code: UInt16) {
-        handle(hold?.other(escape: code == UInt16(kVK_Escape)))
+        other(escape: code == UInt16(kVK_Escape))
         if code == UInt16(kVK_Escape), escape.press(at: ProcessInfo.processInfo.systemUptime) { onDoubleEscape?() }
     }
 

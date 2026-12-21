@@ -100,7 +100,7 @@ def sintesi(testo: str) -> bytes:
                                                       "Content-Type": "application/json", "Accept": "audio/mpeg"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.read()
-from mcp.server.fastmcp import FastMCP, Image
+from mcp.server.fastmcp import FastMCP
 
 CARTELLA = Path(__file__).parent  # capitolo «voce»: qui sta la pagina HTML
 ORECCHIE = CARTELLA.parent / "ears"  # chapter «ears»: voce_stt.py
@@ -448,15 +448,17 @@ mcp = FastMCP("voce", instructions=(
     "dice anche se è già a schermo: «a schermo per «X»: 1) link «…»» vuol dire che è lì, e si preme quello con mani "
     "(get_window_state con query, poi click sul suo elemento) invece di cercarlo; se i candidati sono più di uno e "
     "non è chiaro quale, chiedi quale numerandoli («uno… due…») e prendi «il secondo», «due» o una parola del titolo "
-    "come risposta. Se la riga dice «a schermo niente» o non c'è, prima guarda: voce_guarda(immagine=True) e leggi ciò che c'è (titoli nelle miniature, testo nelle immagini); si cerca sul web o altrove solo se nemmeno l'immagine lo mostra. "
-    "Prima di dire che un'azione è riuscita chiama voce_guarda: mai riferire un esito che non hai visto. "
+    "come risposta. Se la riga dice «a schermo niente» o non c'è, prima guarda: guarda(immagine=true) di mani e leggi ciò che c'è (titoli nelle miniature, testo nelle immagini); si cerca sul web o altrove solo se nemmeno l'immagine lo mostra. "
+    "Prima di dire che un'azione è riuscita chiama guarda di mani (gli occhi stanno lì, anche senza voce): "
+    "mai riferire un esito che non hai visto. "
     f"Ogni frase ricevuta vale come un messaggio di {NOME} in chat. "
     "Comandi sul Mac, anche con strumenti diretti: esegui in silenzio, verifica, poi chiama direttamente "
     "voce_ascolta() senza annuncio né conferma di riuscita. Non dire «fatto» né chiedere cosa fare dopo. "
     "Usa mani.run_steps per una sequenza breve e observe per verificarla. In Note per vedere la finestra "
     "usa include_accessibility_tree=false, include_screenshot=true, max_dimension=900. "
-    "A voce la finestra su cui lavori va davanti prima del primo clic (bring_to_front; launch_app apre in "
-    "background). Proteggi la scheda Safari Voce, "
+    "Se l'utente guarda quella pagina o chiede di vederla, portala davanti prima del primo clic (bring_to_front; "
+    "launch_app apre in background); un lavoro che va avanti mentre lui fa altro resta in background, senza aspettare "
+    "che smetta di usare il Mac. Proteggi la scheda Safari Voce, "
     "cerca prima il pannello richiesto nelle schede già aperte. Prima di ritentare leggi la coda con "
     "voce_ascolta(attesa_secondi=0). Per un processo lungo usa il background e controlla le correzioni. "
     "Parla se l'utente fa una domanda, chiede un resoconto, serve una conferma o c'è un problema. "
@@ -526,28 +528,6 @@ async def voce_apri(attesa_secondi: int = 240) -> str:
     if ceduta.is_set():
         return CEDUTA
     return f"{aperta} {NOME} (a voce): {testo}" if testo is not None else f"{aperta} {NESSUNA}"
-
-
-@mcp.tool()
-async def voce_guarda(immagine: bool = False):
-    """Gli occhi: che cosa c'è adesso sullo schermo (app davanti, finestra, elemento a fuoco, selezione,
-    scheda di Safari, finestre visibili), in due decimi di secondo. Usalo per verificare un'azione appena
-    fatta prima di riferirne l'esito, o quando la scena arrivata con la frase non basta più. Con
-    immagine=True aggiunge l'immagine della finestra davanti: solo se serve leggere o riconoscere qualcosa
-    che l'elenco non dice."""
-    testo = "Scena adesso: " + (occhi.descrivi(await asyncio.to_thread(occhi.scena)) or "non riesco a leggere lo schermo.")
-    if not immagine:
-        return testo
-    import tempfile
-    with tempfile.TemporaryDirectory(prefix="voce-occhi-") as cartella:
-        foto = Path(cartella) / "finestra.jpg"
-        try:
-            presa = await asyncio.to_thread(occhi.fotografa, foto)
-        except (OSError, ValueError, subprocess.SubprocessError):
-            presa = False
-        if not presa:
-            return testo + " Immagine non disponibile."
-        return [testo, Image(data=foto.read_bytes(), format="jpeg")]
 
 
 @mcp.tool()

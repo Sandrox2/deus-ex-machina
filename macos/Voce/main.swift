@@ -73,7 +73,28 @@ import ServiceManagement
     // Mani is independent of voice: a Claude session can use the Mac without anyone speaking. This is its own
     // emergency stop, in the menu. While the file exists the Mani bridge refuses every action (src/hands/mani_mcp.py).
     var handsOn: Bool { !FileManager.default.fileExists(atPath: handsOff.path) }
-    @objc func toggleHands() { hands(!handsOn); render() }
+    @objc func toggleHands() { handsStopped = false; hands(!handsOn); render() }
+    // Escape twice stops Mani for the work in progress, not for good: it used to leave every session without hands
+    // until someone thought of the menu. The next phrase, or switching voice off, gives them back. A block chosen
+    // in the menu is never lifted from here.
+    var handsStopped = false
+    func handsBack() {
+        guard handsStopped else { return }
+        handsStopped = false
+        if !handsOn { hands(true) }
+        if notice == Self.stopped { notice = nil }
+    }
+    static let stopped = "Fermato. Mani ferme fino alla prossima frase"
+    // Push to talk while a conversation is on. It outlives a device change or a handover, not switching voice off.
+    var talk = PushToTalk()
+    func setTalk(_ on: Bool) {
+        talk.on = on
+        conversation?.pushToTalk = on
+        Trace.write(on ? "push to talk" : "always listening")
+        capsule.caption(on ? "Ti sento solo con ⌃ premuto" : "Ascolto sempre", final: true, accent: true)
+        render()
+    }
+    @objc func toggleTalk() { setTalk(!talk.on) }
     @objc func chooseLanguage(_ sender: NSMenuItem) {
         guard let code = sender.representedObject as? String else { return }
         var request = URLRequest(url: URL(string: "http://127.0.0.1:8771/lingua")!, timeoutInterval: 2)
@@ -117,6 +138,7 @@ import ServiceManagement
     var activity = "off"
     var notice: String?
     let micItem = NSMenuItem(title: "Accendi Voce", action: #selector(toggleMic), keyEquivalent: "m")
+    let talkItem = NSMenuItem(title: "Ascolta solo con ⌃ premuto", action: #selector(toggleTalk), keyEquivalent: "")
     let handsItem = NSMenuItem(title: "Mani: controllo del Mac", action: #selector(toggleHands), keyEquivalent: "")
     let anywayItem = NSMenuItem(title: "Ascolta comunque", action: #selector(listenAnyway), keyEquivalent: "")
     let infoItem = NSMenuItem(title: "Connessione…", action: nil, keyEquivalent: "")
@@ -188,6 +210,9 @@ import ServiceManagement
         settings.autoenablesItems = false
         micItem.target = self
         menu.addItem(micItem)
+        talkItem.target = self
+        talkItem.toolTip = "Per i posti rumorosi. In conversazione: tieni premuto ⌃, parla, rilascia. Due tocchi di ⌃ per tornare all’ascolto continuo."
+        menu.addItem(talkItem)
         startup.target = self
         startup.toolTip = "Apre Claude Code in una scheda nuova di Terminale e ci porta la voce, anche se un’altra sessione la tiene."
         menu.addItem(startup)
@@ -295,6 +320,18 @@ import ServiceManagement
             self?.notice = message
             self?.render()
         }
+        dictation.conversing = { [weak self] in self?.conversation != nil }
+        dictation.onTalk = { [weak self] event, tap in
+            guard let self, let conversation = self.conversation else { return }
+            let was = self.talk.on
+            let action = self.talk.receive(event, tap: tap)
+            switch action {
+            case .press: conversation.press()
+            case .send: conversation.release()
+            case .drop: conversation.drop()
+            }
+            if self.talk.on != was || event == .latch { self.setTalk(self.talk.on) }
+        }
         dictation.onDoubleEscape = { [weak self] in self?.halt() }
         dictation.use(key: dictationKey)
         dictation.listen()
@@ -321,13 +358,13 @@ import ServiceManagement
     @objc func toggleLogin() { setLogin(!opensAtLogin); render() }
 
     // Escape twice while a conversation is on: the voice stops, the phrase is dropped, Claude is told to stop and
-    // Mani are switched off until the user switches them back on from the menu.
+    // Mani are stopped until the next phrase (handsBack).
     func halt() {
         guard let conversation else { return }
         Trace.write("stopped with Escape twice")
         conversation.halt()
-        hands(false)
-        notice = "Fermato. Mani spente: riaccendile dal menu"
+        if handsOn { handsStopped = true; hands(false) }
+        notice = Self.stopped
         render()
     }
     @objc func listenAnyway() {
@@ -341,7 +378,11 @@ import ServiceManagement
         notice = nil
         triedRecovery = false
         state.requestMic(on)
-        if !on { launchWhenOffline = false }
+        if !on {
+            launchWhenOffline = false
+            talk.on = false
+            handsBack()
+        }
         if on && !state.reachable && !waitingForLaunch {
             launchWhenOffline = true
             check()
@@ -369,6 +410,7 @@ import ServiceManagement
             guard granted else { fail("Consenti il microfono a Voce in Impostazioni di Sistema."); return }
             let c = Conversation()
             conversation = c
+            c.pushToTalk = talk.on
             c.onState = { [weak self] name, level in
                 guard let self, self.activation == ticket else { return }
                 self.amplitude = level
@@ -386,7 +428,7 @@ import ServiceManagement
             }
             c.onLine = { [weak self] who, text in
                 self?.history.line(who,text)
-                if who == "Tu" { self?.capsule.caption(text, final: true) }
+                if who == "Tu" { self?.handsBack(); self?.capsule.caption(text, final: true) }
             }
             c.onPartial = { [weak self] in self?.capsule.caption($0, final: false) }
             c.onTarget = { [weak self] in self?.capsule.caption("▸ " + $0, final: true, accent: true) }
@@ -461,7 +503,7 @@ import ServiceManagement
             engines = s?["motori"] as? [String: String] ?? [:]
             // Dictation needs Parakeet even when no Claude session has started it.
             if s == nil && dictation.enabled { Ears.start() }
-            if dictation.enabled { dictation.listen() }
+            if dictation.enabled || conversation != nil { dictation.listen() }
             if notice == Dictation.trustNotice && dictation.ready { notice = nil }
             failures = online ? 0 : failures + 1
             let handover = q?["passaggio"] as? Bool == true
@@ -591,7 +633,7 @@ import ServiceManagement
         switch activity {
         case "input": return "Ti ascolto"
         case "output": return "Claude parla"
-        case "ready": return "In ascolto"
+        case "ready": return talk.on ? "Tieni ⌃ per parlare" : "In ascolto"
         case "deaf": return "Non ti sento"
         case "switch": return "Cambio audio…"
         default: return "Avvio microfono…"
@@ -618,6 +660,8 @@ import ServiceManagement
         item.button?.toolTip = label
         infoItem.title = label
         micItem.title = conversing ? "Spegni Voce" : "Accendi Voce"
+        talkItem.state = talk.on ? .on : .off
+        talkItem.isEnabled = conversation != nil
         handsItem.state = handsOn ? .on : .off
         dictationItem.state = dictation.enabled ? .on : .off
         loginItem.state = opensAtLogin ? .on : .off
@@ -640,7 +684,7 @@ import ServiceManagement
         return true
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); requestMic(false) }  // hands stay as the switch left them
+    func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); requestMic(false) }  // hands stay as the menu left them
 }
 
 let app = NSApplication.shared

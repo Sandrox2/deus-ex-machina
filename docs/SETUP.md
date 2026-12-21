@@ -18,7 +18,6 @@ From the repository root, run `python3 scripts/setup.py --prepare`. The script c
 |---|---|
 | `~/.config/deus-ex-machina/.env` | `TYPESAFE_API_KEY`, `ELEVENLABS_API_KEY`, optional `GEMINI_LIVE_API_KEY` |
 | `config/config.json` | Your name, voice ID, sites, Notion page IDs and aliases |
-| `~/.cua-driver/manifest-mani.yaml` | Apps and tools Cua Driver may operate |
 
 The environment takes precedence over key files. Use `VOCE_ENV_FILE`, `VOCE_CONFIG` or `VOCE_DATA` to change the defaults. The process starting Claude Code must inherit any overrides.
 
@@ -93,7 +92,7 @@ Parakeet writes the words in the capsule while you speak whatever the language, 
 
 - The microphone page sends audio to the local speech service on `127.0.0.1:8771`. With a cloud engine for a fixed language that service sends each finished phrase, never a partial one, to the chosen provider, with the `parole` list. Whisper is an optional local second reading, in Italian, of phrases up to four seconds and of longer ones that look like another language: Parakeet picks the language by itself and gets it wrong on short phrases. It requires the configured model file and whisper.cpp (`brew install whisper-cpp`). The speech service keeps `whisper-server` loaded on `127.0.0.1:8772`, about 1.7 GB of memory with the large-v3-turbo model, and stops it when it stops. Without the model nothing changes. List names and acronyms you say often under `parole` in `config/config.json` and the second reading spells them correctly.
 - A partial transcript can reach Jev before a final phrase matches a local rule. Jev also receives the frontmost app name and configured choices such as page titles and aliases. The optional Gemini router receives text if enabled. Claude handles requests forwarded to the session. ElevenLabs or Gemini TTS receives text to speak.
-- The example manifest includes sensitive apps such as Terminal, Messages and Spark. Review it before starting the driver and remove apps you do not need. Cua restrictions apply to Cua. Direct AppleScript and macOS commands use separate OS permissions. Skill instructions about confirmations and read-only access are behavioral rules.
+- `cua-mani` starts the driver in standard mode: Mani can operate any app the macOS permissions allow, including Terminal, Messages and Spark. The bridge asks for a confirmation before steps that cannot be undone. To limit the apps, start the driver with `--permission-mode bounded` and a manifest like `config/manifest-mani.example.yaml`. Direct AppleScript and macOS commands use separate OS permissions. Skill instructions about read-only access are behavioral rules.
 - The local log `data/voce_registro.jsonl` can contain transcripts and replies. The latency report prints aggregate timings. Keep raw logs private. Configuration and data files are ignored by Git.
 - The driver daemon has a 24-hour limit. The Mani bridge (`src/hands/mani_mcp.py`) starts it again on the next request, so sessions stay connected. A session opened before 0.4.0 needs one `/mcp` reconnect to load the bridge. The emergency stop in the Voce menu makes the bridge refuse tool calls: the block is the file `~/.cua-driver/mani.off`, removed from the same menu or by `cua-mani on`. It is independent of the voice switch. If the microphone is unavailable, inspect `data/voce_stt.log` and check for a competing voice session.
 

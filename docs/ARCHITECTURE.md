@@ -33,7 +33,7 @@ speaker (if the user talks over it, playback stops: barge-in)
 
 When a phrase asks to open, press or reach something by name (`occhi.chiesto`), the eyes also read the pressable elements of the front window (`occhi.a_schermo`, one `get_window_state` call, about 0.2 s) and score their labels against the name on whole words: equal 100, label starts with it 90, every word present 80, one word of three or more misheard 60. The scene line then ends with up to four numbered candidates, or says that nothing on screen has that name. The router runs the same read while Jev decides: if no known app, site or page was chosen and exactly one candidate scores 80 or more with no rival within 10 points, it presses it (`premi_a_schermo`). An unread window yields no statement at all.
 
-`voce_guarda` returns the current scene on demand, for checking an action before reporting it, and can add a JPEG of the front window. The scene goes to the user's own Claude session only. It is not written to `data/voce_registro.jsonl`, which records the capture time alone. The router still sends Jev only the frontmost app name.
+`guarda`, a tool of the Mani server, returns the current scene on demand, for orienting before acting and checking an action before reporting it, and can add a JPEG of the whole screen. The Mani bridge answers it itself (`src/hands/mani_mcp.py`), so the eyes work in any Claude session, with or without voice; the voice server only imports `eyes/occhi.py` for the `[Scena …]` line. The scene goes to the user's own Claude session only. It is not written to `data/voce_registro.jsonl`, which records the capture time alone. The router still sends Jev only the frontmost app name.
 
 ## Processes and ports
 
@@ -100,7 +100,7 @@ Earlier logs marked both ready and unfinished matches as `anticipata`. They cann
 2. Free text (a Google query, a tab keyword) enters scripts as an argument, never as code.
 3. The Safari tab holding the mic is never closed, reloaded or navigated by commands.
 4. When in doubt, the phrase goes to Claude: any router error, timeout or low confidence falls back to it.
-5. Cua Driver is limited to the tools and apps in its manifest. Direct macOS commands are governed separately by system permissions.
+5. Cua Driver runs in standard mode, with no list of allowed apps or tools. The Mani bridge stops steps that cannot be undone until the user confirms, delivers in the background any foreground gesture aimed at a window that is not in front, and refuses everything while `~/.cua-driver/mani.off` exists. Direct macOS commands are governed separately by system permissions.
 
 ## Data on disk
 

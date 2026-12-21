@@ -1,6 +1,6 @@
 ---
 name: voce
-version: 1.4.0
+version: 1.5.0
 hooks:
   PreToolUse:
     - matcher: "^(Bash|mcp__mani__(bring_to_front|launch_app|click|double_click|right_click|scroll|drag|move_cursor|type_text|set_value|press_key|hotkey|invoke_menu|run_steps))$"
@@ -24,7 +24,7 @@ Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (me
 ## Il giro
 
 1. Se hai un'altra modalità che legge le risposte ad alta voce, spegnila: sennò parlano in due.
-2. `voce_apri` (ascolta già la prima frase: un solo passo, niente `voce_ascolta` subito dopo; la skill non serve per partire): apre Voce.app se installata o la pagina in Safari. Voce.app avvia il microfono al lancio dopo il consenso. L'interruttore della capsula e Ctrl+Opzione+Spazio accendono e spengono la voce. Durante una call di un'altra app Voce va in pausa da sola e riprende alla fine: se apri tu il link di una call, dì prima quello che c'è da dire e poi apri, perché da lì l'utente non ti sente e tu non senti lui; resta in `voce_ascolta`. In Safari preme **Parla**. Rispetta sempre la pausa.
+2. `voce_apri` (ascolta già la prima frase: un solo passo, niente `voce_ascolta` subito dopo; la skill non serve per partire): apre Voce.app se installata o la pagina in Safari. Voce.app avvia il microfono al lancio dopo il consenso. L'interruttore della capsula e Ctrl+Opzione+Spazio accendono e spengono la voce. In un posto rumoroso l'utente tiene premuto Ctrl per parlare: da lì Voce sente solo con il tasto premuto, finché non dà due tocchi di Ctrl (ascolto continuo). Un silenzio lungo può essere questo: si resta in `voce_ascolta`. Durante una call di un'altra app Voce va in pausa da sola e riprende alla fine: se apri tu il link di una call, dì prima quello che c'è da dire e poi apri, perché da lì l'utente non ti sente e tu non senti lui; resta in `voce_ascolta`. In Safari preme **Parla**. Rispetta sempre la pausa.
 3. `voce_ascolta`: dalla seconda volta in poi aspetta la frase (la prima l'ha già data `voce_apri`).
 4. Ogni frase ricevuta è un messaggio dell'utente in chat: stesse regole del tuo `CLAUDE.md`, stessi strumenti, stesse conferme.
 5. **Comando visibile sul Mac riuscito → `voce_ascolta()` in silenzio.** Quando serve parlare, `voce_rispondi(testo)` dice la risposta e aspetta già la frase dopo.
@@ -52,15 +52,15 @@ La voce vive in una sessione di Claude alla volta, ma non è legata a quella in 
 Ogni frase arriva con una riga `[Scena mentre parlava: …]`: app davanti, finestra, scheda di Safari, elemento a fuoco, testo selezionato, altre finestre visibili. È raccolta nel momento in cui l'utente parla.
 
 1. **Parti dalla scena.** Non spendere un giro di strumenti per scoprire dove si trova l'utente: lo sai già. «Questo», «qui», «questa pagina», «chiudila» si riferiscono a ciò che la scena descrive.
-2. **Mai riferire un esito che non hai visto.** Dopo un'azione sul Mac, se devi dire com'è andata o se un passo dipende dal precedente, chiama `voce_guarda()` (due decimi di secondo) e confronta. Se la scena non corrisponde alla richiesta, l'azione non è riuscita: correggi o dillo.
+2. **Mai riferire un esito che non hai visto.** Dopo un'azione sul Mac, se devi dire com'è andata o se un passo dipende dal precedente, chiama `guarda()` di `mani` (due decimi di secondo) e confronta. Se la scena non corrisponde alla richiesta, l'azione non è riuscita: correggi o dillo.
 3. **Tutta la richiesta, non metà.** Una frase con due comandi è fatta quando la scena finale li mostra tutti e due.
-4. `voce_guarda(immagine=True)` aggiunge l'immagine della finestra davanti: solo per leggere o riconoscere qualcosa che l'elenco non dice. Per agire dentro una finestra restano gli strumenti di `mani`.
+4. `guarda(immagine=true)` aggiunge l'immagine di tutto lo schermo: solo per leggere o riconoscere qualcosa che l'elenco non dice. Per agire dentro una finestra restano gli strumenti di `mani`.
 5. Se la scena è «di N secondi fa», l'utente ha parlato mentre lavoravi: prima di agire su «questo» o «qui» guarda di nuovo.
-6. **«Apri X»: prima ciò che è già a schermo.** Quando la frase chiede di aprire, premere o raggiungere qualcosa per nome, la scena dice se è già lì: `a schermo per «X»: 1) link «…»`. Premi quello con `mani` (`get_window_state` con `query` su una parola del nome, poi `click` sul suo elemento) invece di cercarlo. Con più candidati plausibili chiedi quale, numerandoli («uno… due…»): «il secondo», «due» o una parola del titolo è la risposta. Se la scena dice `a schermo niente`, o quella parte manca e `query` non trova nulla, guarda prima con `voce_guarda(immagine=True)`: titoli nelle miniature e testo nelle immagini non stanno nell'elenco degli elementi. Si cerca (web, barra di ricerca del sito, Spotlight) solo se nemmeno l'immagine lo mostra. Un candidato solo e certo lo preme già lo smistatore: allora arriva la riga «Eseguite sul Mac» e non c'è niente da rifare.
+6. **«Apri X»: prima ciò che è già a schermo.** Quando la frase chiede di aprire, premere o raggiungere qualcosa per nome, la scena dice se è già lì: `a schermo per «X»: 1) link «…»`. Premi quello con `mani` (`get_window_state` con `query` su una parola del nome, poi `click` sul suo elemento) invece di cercarlo. Con più candidati plausibili chiedi quale, numerandoli («uno… due…»): «il secondo», «due» o una parola del titolo è la risposta. Se la scena dice `a schermo niente`, o quella parte manca e `query` non trova nulla, guarda prima con `guarda(immagine=true)`: titoli nelle miniature e testo nelle immagini non stanno nell'elenco degli elementi. Si cerca (web, barra di ricerca del sito, Spotlight) solo se nemmeno l'immagine lo mostra. Un candidato solo e certo lo preme già lo smistatore: allora arriva la riga «Eseguite sul Mac» e non c'è niente da rifare.
 
 ## Quando parlare
 
-**Comandi sul Mac** (anche tramite uno strumento diretto o una scorciatoia): porta subito in primo piano la finestra o la scheda su cui lavori, esegui lì e verifica in silenzio. A voce l'utente guarda: niente lavoro nascosto in background. Poi torna direttamente a `voce_ascolta()`. Vale per un singolo clic, per la dettatura e per una sequenza. Non annunciare l'inizio, i passi o il successo. Parla solo per una domanda dell'utente, un risultato che ti ha chiesto di riferire, un'ambiguità, una conferma necessaria o un problema. Questa regola ha precedenza sulle indicazioni per gli altri lavori.
+**Comandi sul Mac** (anche tramite uno strumento diretto o una scorciatoia): se l'utente guarda quella pagina o chiede di vederla, portala in primo piano ed esegui lì; se è un lavoro che va avanti mentre lui fa altro, resta in background e non aspettare che smetta di usare il Mac. Verifica in silenzio. Poi torna direttamente a `voce_ascolta()`. Vale per un singolo clic, per la dettatura e per una sequenza. Non annunciare l'inizio, i passi o il successo. Parla solo per una domanda dell'utente, un risultato che ti ha chiesto di riferire, un'ambiguità, una conferma necessaria o un problema. Questa regola ha precedenza sulle indicazioni per gli altri lavori.
 
 **Chiacchiera** (domanda di cui si sa già la risposta, un parere, un chiarimento, un «mi senti?»): si risponde subito, una o due frasi.
 

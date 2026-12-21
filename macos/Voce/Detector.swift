@@ -19,6 +19,25 @@ struct Detector {
     var speaking: Bool { !audio.isEmpty }
     var level = 0.0
 
+    // Forget the phrase in progress and keep what was learned about the room.
+    mutating func reset() {
+        head.removeAll(keepingCapacity: true)
+        audio = []
+        voiced = 0
+        silence = 0
+        sentPause = false
+        dictating = false
+        level = 0
+    }
+
+    // A tenth of a second of sound in all: a key held in silence is not a phrase to transcribe.
+    static func voiced(_ samples: [Float]) -> Bool {
+        stride(from: 0, to: samples.count - 319, by: 320).lazy.filter { start in
+            let sum = samples[start..<start + 320].reduce(Float.zero) { $0 + $1 * $1 }
+            return sqrt(sum / 320) > 0.0045
+        }.prefix(5).count == 5
+    }
+
     mutating func push(_ frame: [Float], output: Bool) -> [Event] {
         let rms = sqrt(frame.reduce(Float.zero) { $0 + $1*$1 } / Float(frame.count))
         level = min(1, Double(rms) * 10)

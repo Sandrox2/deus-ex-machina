@@ -152,3 +152,25 @@ precondition(hold.modifier(59, flags: control, at: 300) == .begin && hold.modifi
 precondition(hold.other() == nil)                                                       // a key between two taps
 precondition(hold.modifier(59, flags: control, at: 300.3) == .begin && hold.modifier(59, flags: 0, at: 300.4) == .cancel)
 print("OK: dictation key held alone, tap, shortcut, other modifiers, double Escape, two taps to keep it open")
+// The same key during a conversation: push to talk.
+var talk = PushToTalk()
+hold = KeyHold("leftControl")!
+precondition(talk.receive(hold.modifier(59, flags: control, at: 400)!, tap: false) == .press && !talk.on)
+precondition(talk.receive(hold.other()!, tap: false) == .drop && !talk.on)                  // Control-C: still always listening
+precondition(talk.receive(hold.modifier(59, flags: control, at: 410)!, tap: false) == .press)
+precondition(talk.receive(hold.modifier(59, flags: 0, at: 411)!, tap: false) == .send && talk.on)   // held: push to talk
+precondition(talk.receive(hold.modifier(59, flags: control, at: 420)!, tap: false) == .press)
+precondition(talk.receive(hold.modifier(59, flags: 0, at: 420.1)!, tap: true) == .drop && talk.on)
+precondition(talk.receive(hold.modifier(59, flags: control, at: 420.3)!, tap: false) == .press)
+precondition(talk.receive(hold.modifier(59, flags: 0, at: 420.4)!, tap: false) == .drop && !talk.on) // two taps: always
+hold.reset()
+precondition(talk.receive(hold.modifier(59, flags: control, at: 430)!, tap: false) == .press)
+precondition(talk.receive(hold.modifier(59, flags: 0, at: 430.1)!, tap: true) == .drop && talk.on)   // one tap: push to talk
+precondition(!Detector.voiced([Float](repeating: 0.001, count: 16000)) && !Detector.voiced([]))
+precondition(Detector.voiced([Float](repeating: 0.02, count: 3200)))
+var room = Detector()
+for _ in 0..<20 { _ = room.push([Float](repeating: 0.045, count: 320), output: false) }
+precondition(room.speaking)
+room.reset()
+precondition(!room.speaking && room.level == 0)
+print("OK: push to talk, two taps back to always listening, shortcuts ignored, silence not sent")

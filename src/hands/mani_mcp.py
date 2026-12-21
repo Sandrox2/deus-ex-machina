@@ -13,18 +13,28 @@ Two jobs:
    refused unless the call carries "conferma_utente": true, given only after the user said yes to that step. The
    bridge learns element names from the window reads that pass through it; a step it cannot name (coordinates, a
    token from a read it never saw) is let through. The rule used to live only in the skill.
+4. The eyes. The tool `guarda` is answered here, not by the driver: the scene on screen (front app, window, focused
+   element, selection, Safari tab, visible windows) and, on request, a picture of the whole screen. It used to be a
+   tool of the voice server, so a session without voice had hands and no eyes.
+5. Never in the user's way. A gesture asked in the foreground on a window that is not the front one is delivered in
+   the background instead, and the answer says so: the user keeps working and nothing waits for them to stop.
+6. The rules of use travel with the server instructions, so every session has them, with or without voice or skill.
 
 Launched by `cua-mani mcp`. Messages are one JSON object per line, passed through untouched.
 """
+import base64
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "eyes"))
+import occhi  # noqa: E402  standard library only, like this bridge
 SORGENTE = Path(__file__).resolve()
 MTIME_AVVIO = SORGENTE.stat().st_mtime
 OFF = Path(os.environ.get("MANI_OFF") or Path.home() / ".cua-driver/mani.off")
@@ -50,6 +60,41 @@ INNOCUO = re.compile(r"filtr|filter|ricerca|search|cerca\b|selezione|sign (in|up
 CAMPI = re.compile(r"text ?field|text ?area|combo ?box|search ?field", re.I)
 RIGA = re.compile(r'\[(\d+)\]\s+(AX\w+)(?:\s+"((?:[^"\\]|\\.)*)")?(?:\s+=\s+"((?:[^"\\]|\\.)*)")?')
 TOKEN = re.compile(r"^(s[0-9a-f]{8}):(\d+)$")
+REGOLE = """Mani usa il Mac in ogni sessione, scritta o a voce: non servono né la voce né la skill per cominciare.
+1. Quale strumento: app del Mac e pagine in Safari si fanno con mani. Un browser di automazione (jev-browser) solo se l'utente lo nomina, oppure per un modulo lungo o una lista da filtrare, dicendolo prima. Una pagina, uno strumento: non passare dall'uno all'altro a metà; se uno non riesce, dillo.
+2. Davanti o dietro lo decide la finestra, non la voce. L'utente chiede di aprire, mostrare o fare qualcosa sulla pagina che sta guardando: bring_to_front, poi lavora lì. Tutto il resto si fa in background sulla finestra dov'è, mentre l'utente usa il Mac per altro: non fermarti e non aspettare che smetta. Un gesto "foreground" su una finestra che non è davanti il ponte lo consegna in background e lo dice.
+3. guarda() mostra che cosa c'è a schermo: per orientarti e prima di riferire un esito.
+4. Inviare, pagare, firmare, annullare, cancellare: solo dopo il sì dell'utente a quel passo."""
+DIETRO = ("Consegnato in background: quella finestra non è davanti e l'utente può star usando il Mac. Continua così; se "
+          "il gesto non ha avuto effetto agisci sull'elemento (element_token, set_value, invoke_menu). bring_to_front "
+          "solo se l'utente vuole vederla.")
+MOSTRA = {"bring_to_front", "launch_app"}
+GUARDA = "guarda"
+GUARDA_TOOL = {"name": GUARDA, "description": (
+    "Gli occhi: che cosa c'è adesso sullo schermo (app davanti, finestra, elemento a fuoco, selezione, scheda di "
+    "Safari, finestre visibili), in due decimi di secondo, in qualsiasi sessione, con o senza voce. Usalo per "
+    "orientarti prima di agire e per verificare un'azione prima di riferirne l'esito. Con immagine=true aggiunge "
+    "l'immagine di tutto lo schermo, barra dei menu compresa: solo se serve leggere o riconoscere qualcosa che "
+    "l'elenco non dice. Solo lettura."),
+    "inputSchema": {"type": "object", "properties": {"immagine": {
+        "type": "boolean", "description": "Aggiunge l'immagine di tutto lo schermo. Predefinito false."}}}}
+
+
+def vedi(immagine=False):
+    """Content of a `guarda` answer: the scene in one line, and the screen as a JPEG when asked."""
+    testo = "Scena adesso: " + (occhi.descrivi(occhi.scena()) or "non riesco a leggere lo schermo.")
+    if not immagine:
+        return [{"type": "text", "text": testo}]
+    with tempfile.TemporaryDirectory(prefix="mani-occhi-") as cartella:
+        foto = Path(cartella) / "schermo.jpg"
+        try:
+            presa = occhi.fotografa(foto)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            presa = False
+        if not presa:
+            return [{"type": "text", "text": testo + " Immagine non disponibile."}]
+        return [{"type": "text", "text": testo},
+                {"type": "image", "data": base64.b64encode(foto.read_bytes()).decode(), "mimeType": "image/jpeg"}]
 
 
 def irreversibile(etichetta):
@@ -77,6 +122,31 @@ def quale_app(nome_o_percorso):
     return ""
 
 
+def finestra_davanti():
+    """The front ordinary window as {pid, window_id, app_name}; None when it cannot be read."""
+    if os.environ.get("MANI_DAVANTI"):  # tests
+        return json.loads(os.environ["MANI_DAVANTI"])
+    if os.environ.get("MANI_CHILD"):
+        return None
+    try:
+        r = subprocess.run([occhi.CUA, "call", "--socket", str(occhi.SOCK), "list_windows",
+                            json.dumps({"on_screen_only": True})],
+                           capture_output=True, text=True, timeout=1)
+        finestre = [w for w in json.loads(r.stdout).get("windows", [])
+                    if w.get("layer") == 0 and w.get("is_on_screen") and w.get("on_current_space", True)]
+        return max(finestre, key=lambda w: w.get("z_index", 0), default=None)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def argomenti(passo):
+    """(tool, arguments) of a run_steps step, in either of its two forms. The arguments are the step's own object."""
+    if "tool" in passo:
+        return passo["tool"], passo["args"] if isinstance(passo.get("args"), dict) else passo
+    tool = next((k for k in passo if k in AZIONI), None)
+    return tool, passo.get(tool) if tool else None
+
+
 def proxy_command():
     if os.environ.get("MANI_CHILD"):  # tests
         return json.loads(os.environ["MANI_CHILD"])
@@ -98,11 +168,13 @@ class Bridge:
         self.initialize = None         # the client's handshake, replayed to a new proxy
         self.initialized = None
         self.pending = set()           # request ids the current proxy still owes
+        self.locali = set()            # request ids answered here (the eyes), still running
         self.replays = 0
         self.metodi = {}               # request id -> method, to recognise the answer to tools/list
         self.finestre = {}             # (pid, window_id) -> {row: (role, label)} from the reads seen
         self.snapshot = {}             # snapshot_id -> (pid, window_id)
         self.app_di_pid = {}
+        self.dietro = set()            # request ids whose gesture was moved to the background
 
     def send(self, message):
         self.out.write(json.dumps(message, ensure_ascii=False) + "\n")
@@ -122,6 +194,11 @@ class Bridge:
                     self.pending.discard(ident)
                     metodo = self.metodi.pop(ident, None)
                     try:
+                        if metodo == "initialize":
+                            self.aggiungi_regole(message)
+                        if ident in self.dietro:
+                            self.dietro.discard(ident)
+                            self.segnala(message)
                         if metodo == "tools/list":
                             self.aggiungi_conferma(message)
                         elif metodo == "tools/call":
@@ -139,10 +216,82 @@ class Bridge:
 
     @staticmethod
     def aggiungi_conferma(message):
-        for tool in (message.get("result") or {}).get("tools") or []:
+        tools = (message.get("result") or {}).get("tools")
+        if not isinstance(tools, list):
+            return
+        for tool in tools:
             if tool.get("name") in GUARDATI:
                 schema = tool.setdefault("inputSchema", {"type": "object"})
                 schema.setdefault("properties", {})[CONFERMA] = CONFERMA_SCHEMA
+        if not any(tool.get("name") == GUARDA for tool in tools):
+            tools.append(GUARDA_TOOL)
+
+    @staticmethod
+    def aggiungi_regole(message):
+        risultato = message.get("result")
+        if isinstance(risultato, dict):
+            risultato["instructions"] = "\n\n".join(filter(None, (REGOLE, risultato.get("instructions"))))
+
+    @staticmethod
+    def segnala(message):
+        """Say that the gesture went to the background, in both forms a client may read."""
+        risultato = message.get("result")
+        if not isinstance(risultato, dict):
+            return
+        risultato.setdefault("content", []).append({"type": "text", "text": DIETRO})
+        if isinstance(risultato.get("structuredContent"), dict):
+            risultato["structuredContent"]["nota"] = DIETRO
+
+    def e_davanti(self, args, predefiniti, fronte):
+        pid, wid = args.get("pid", predefiniti.get("pid")), args.get("window_id", predefiniti.get("window_id"))
+        m = TOKEN.match(str(args.get("element_token") or ""))
+        if m and m.group(1) in self.snapshot:
+            pid, wid = self.snapshot[m.group(1)]
+        if wid is not None:
+            return wid == fronte.get("window_id")
+        if pid is not None:
+            return pid == fronte.get("pid")
+        app = args.get("app") or predefiniti.get("app")
+        return not app or str(app).lower() == str(fronte.get("app_name") or "").lower()
+
+    def in_background(self, nome, args):
+        """Turn "foreground" into "background" for a window that is not in front. True when something changed."""
+        if '"foreground"' not in json.dumps(args):
+            return False
+        fronte = finestra_davanti()
+        if not fronte:
+            return False
+        if nome != "run_steps":
+            if args.get("delivery_mode") != "foreground" or args.get("scope") == "desktop" \
+                    or self.e_davanti(args, {}, fronte):
+                return False
+            args["delivery_mode"] = "background"
+            return True
+        generale = args.get("delivery_mode")
+        predefiniti = {k: args[k] for k in ("pid", "window_id", "app") if args.get(k) is not None}
+        cambiato = False
+        for passo in args.get("steps") or []:
+            if not isinstance(passo, dict):
+                continue
+            tool, a = argomenti(passo)
+            if tool in MOSTRA:
+                break                  # from here on the window was brought forward on purpose
+            if tool not in AZIONI or not isinstance(a, dict) or a.get("scope") == "desktop":
+                continue
+            if a.get("delivery_mode", generale) == "foreground" and not self.e_davanti(a, predefiniti, fronte):
+                a["delivery_mode"] = "background"
+                cambiato = True
+        return cambiato
+
+    def guarda(self, ident, args):
+        """Answered in its own thread: the eyes take a few tenths of a second and never block the hands."""
+        try:
+            risultato = {"content": vedi(bool(args.get("immagine")))}
+        except Exception as ex:
+            risultato = {"isError": True, "content": [{"type": "text", "text": f"Occhi non disponibili ({type(ex).__name__})."}]}
+        with self.lock:
+            self.locali.discard(ident)
+            self.send({"jsonrpc": "2.0", "id": ident, "result": risultato})
 
     def impara(self, valore):
         """Remember element names from every window read (get_window_state, a run_steps observe)."""
@@ -270,7 +419,7 @@ class Bridge:
         except OSError:
             return
         with self.lock:
-            fermo = not self.pending
+            fermo = not self.pending and not self.locali
             child = self.child
         if not cambiato or not fermo or message.get("method") not in ("tools/call", "tools/list"):
             return
@@ -290,6 +439,14 @@ class Bridge:
             self.initialize = message
         elif method == "notifications/initialized":
             self.initialized = message
+        params = message.get("params") or {}
+        if method == "tools/call" and params.get("name") == GUARDA:  # read only: the emergency stop does not apply
+            args = params.get("arguments")
+            with self.lock:
+                self.locali.add(ident)
+            threading.Thread(target=self.guarda, args=(ident, args if isinstance(args, dict) else {}),
+                             daemon=True).start()
+            return
         if method == "tools/call" and OFF.exists():
             with self.lock:
                 self.send({"jsonrpc": "2.0", "id": ident, "result": {
@@ -306,6 +463,9 @@ class Bridge:
                         self.send({"jsonrpc": "2.0", "id": ident, "result": {
                             "isError": True, "content": [{"type": "text", "text": FERMO.format(cosa=cosa)}]}})
                         return
+                    # The gesture lands where the user is not: never wait for them, never take the focus.
+                    if self.in_background(params.get("name"), args):
+                        self.dietro.add(ident)
         if ident is not None and method:
             with self.lock:
                 self.metodi[ident] = method

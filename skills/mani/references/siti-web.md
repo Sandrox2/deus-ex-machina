@@ -4,7 +4,7 @@ Riferimento della skill `mani`, da leggere prima di lavorare su un sito. Provato
 
 ## Metodo
 
-1. **Aprire la pagina senza rubare il focus**: `open -g -a Safari "<url>"` dal terminale apre una scheda nella finestra principale e lascia davanti l'app che l'utente sta usando. A voce invece `open -a`, senza `-g`: la scheda va davanti subito. Poi `list_windows` con `app:"Safari"` e `on_screen_only:true` per `pid` e `window_id`. Le finestre di Safari con titolo vuoto non si leggono (`ax_unresolved`): non cercare lì.
+1. **Aprire la pagina senza rubare il focus**: `open -g -a Safari "<url>"` dal terminale apre una scheda nella finestra principale e lascia davanti l'app che l'utente sta usando. Se l'utente vuole vederla `open -a`, senza `-g`: la scheda va davanti subito. Poi `list_windows` con `app:"Safari"` e `on_screen_only:true` per `pid` e `window_id`. Le finestre di Safari con titolo vuoto non si leggono (`ax_unresolved`): non cercare lì.
 2. **Una scheda sola e propria.** Si lavora nella scheda aperta per il compito; mai Cmd+N, mai la scheda della voce o quelle dell'utente. Non si chiude a metà (un modulo si perde), si chiude a fine lavoro. Un solo agente alla volta sul browser.
 3. **Il login lo fa l'utente**: portare la pagina al pulsante di accesso, premerlo, fermarsi e dire quale metodo è aperto. Mai credenziali, codici o PIN al posto suo. Se compare un captcha o una verifica insolita ci si ferma e si dice.
 4. **Chi è loggato**: quando dice «fatto» rileggere la testata. Nome e organizzazione dicono con quale profilo si opera. Un profilo sbagliato ferma il lavoro lì.
@@ -31,4 +31,7 @@ Riferimento della skill `mani`, da leggere prima di lavorare su un sito. Provato
 
 Se l'utente dice con quale strumento lavorare, si usa quello. Altrimenti:
 
-Pagine dell'utente con login, sola lettura o clic semplici: Mani su Safari, in background se lavora da sola e in primo piano se si sta parlando a voce. Moduli lunghi da compilare o liste da filtrare con una domanda: uno strumento di automazione del browser, se l'utente ne ha uno configurato, con un agente alla volta. Ricerche web senza login: lo strumento di ricerca dell'utente. Mani non guida Chrome: è fuori dal manifest.
+1. **Mani su Safari** è la scelta di partenza: pagine dell'utente, già aperte o con login, da leggere o da usare con clic e campi. Davanti se la sta guardando, altrimenti in background.
+2. **Browser di automazione** (jev-browser o quello configurato): solo se l'utente lo nomina, oppure per un modulo lungo o una lista da filtrare con una domanda, e lo si dice prima di partire. Un agente alla volta.
+3. **Ricerca web senza login**: lo strumento di ricerca, nessuno dei due.
+4. **Una pagina, uno strumento.** I login dell'uno non valgono nell'altro: chi comincia finisce. Se non riesce lo si dice, e si cambia solo dopo averlo detto.

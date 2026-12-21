@@ -51,7 +51,16 @@ Voce can stay open all day (*Apri Voce all’avvio del Mac* in the menu, on afte
 4. macOS asks once for **Accessibility** (System Settings › Privacy & Security). Voce needs it to notice the key and to paste. Until it is granted the capsule says so.
 5. *Dettatura: tieni premuto ⌃* in the menu switches it off. Another key: `defaults write com.lemons.voce dictationKey rightOption` (also `rightControl`, `leftOption`, `rightCommand`, `leftCommand`, `fn`, `none`), then reopen Voce.
 
-During a conversation the same permission gives **Escape twice** within a second: the voice stops, the phrase being said is dropped, Claude is told to stop and Mani are switched off until you switch them back on from the menu.
+During a conversation the same permission gives **Escape twice** within a second: the voice stops, the phrase being said is dropped, Claude is told to stop and Mani are stopped in every session. They come back with your next phrase or when you switch voice off. *Mani: controllo del Mac* in the menu is the lasting block: only you remove it.
+
+## Push to talk
+
+In a noisy place Voce would keep hearing the room. The dictation key does the same job during a conversation:
+
+1. Hold **Control**, speak, release. Only what was said while the key was down is heard, and it is sent at the release without waiting for silence. From then on Voce listens only while the key is held; the capsule says **Tieni ⌃ per parlare**. If Claude is speaking, holding the key interrupts.
+2. Tap Control **twice** to go back to listening all the time. A single tap switches to push to talk without saying anything.
+3. *Ascolta solo con ⌃ premuto* in the menu shows the current mode and changes it. Control-C, Control-click and Control-Option-Space do not.
+4. The choice lasts through a change of microphone or session, and ends when voice is switched off. It needs the same Accessibility permission as dictation, and Voce.app: the Safari page always listens.
 
 ## Recovery
 

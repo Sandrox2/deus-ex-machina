@@ -1,5 +1,5 @@
 # Esempio di manifest per il demone Cua Driver in modalità bounded: solo questi strumenti e solo queste app.
-# Si copia in ~/.cua-driver/manifest-mani.yaml. Aggiungi o togli app a tuo giudizio.
+# Facoltativo: cua-mani parte in modalità standard e non lo legge. Serve a chi avvia il demone con --permission-mode bounded.
 # Fuori di proposito: WhatsApp, Telegram, Chrome. Invii di mail e messaggi sempre con conferma esplicita dell'utente.
 # Esclusi anche gli strumenti kill_app, run_script, clipboard_*, browser_*, install_extension, set_config, recording, update.
 version: 3

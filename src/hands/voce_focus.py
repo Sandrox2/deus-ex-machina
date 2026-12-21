@@ -78,23 +78,6 @@ def mac_libero():
         return False
 
 
-def primo_piano(arg):
-    """Il driver usa background di default. Rispetta gli override dei singoli passi."""
-    modo = arg.get("delivery_mode", "background")
-    if "steps" not in arg:
-        return modo == "foreground"
-    for passo in arg["steps"]:
-        if not isinstance(passo, dict):
-            continue
-        op = passo.get("args", passo)
-        if "tool" not in passo:
-            op = next((v for k, v in passo.items()
-                       if k not in ("wait_for", "expect") and isinstance(v, dict)), None)
-        if isinstance(op, dict) and op.get("delivery_mode", modo) == "foreground":
-            return True
-    return False
-
-
 def gestisci(dati):
     nome = dati["tool_name"]
     arg = dati["tool_input"]
@@ -121,24 +104,8 @@ def gestisci(dati):
                 if not mostra(pid=pid):
                     print("Controlla la finestra con list_windows e bring_to_front prima di proseguire.")
         return
-    if nome.endswith(("__bring_to_front", "__launch_app")):
-        return
-    if not primo_piano(arg):
-        return
-    if not mac_libero():
-        ferma("Input recente sul Mac o inattività non verificata. Usa background sulla finestra identificata, senza rubare il focus. Se il gesto richiede il primo piano, aspetta.")
-        return
-    pid, wid = arg.get("pid"), arg.get("window_id")
-    if not (pid and wid):
-        return
-    try:
-        visibile = mostra(pid=pid, wid=wid)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        visibile = False
-    if not visibile:
-        ferma("Il gesto non è partito. Verifica app e finestra con list_windows: il primo piano non è confermato.")
-    elif coda().get("in_attesa"):
-        ferma("L'utente ha parlato mentre cambiava la finestra. Leggi voce_ascolta(attesa_secondi=0) prima di agire.")
+    # Davanti o in background lo decide il ponte di Mani dalla finestra (mani_mcp.py). Qui non si aspetta mai
+    # che l'utente smetta di usare il Mac: fermava il lavoro a ogni movimento del mouse.
 
 
 if __name__ == "__main__":

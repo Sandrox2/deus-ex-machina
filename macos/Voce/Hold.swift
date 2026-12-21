@@ -86,6 +86,22 @@ struct KeyHold {
     mutating func reset() { since = nil; tapped = nil; latched = false; closing = false }
 }
 
+// The same key while a conversation is on. Held: heard only until the release. Tapped once: from now on Voce listens
+// only while the key is held. Tapped twice: it listens all the time again. A shortcut (Control-C) changes nothing.
+struct PushToTalk {
+    enum Action: Equatable { case press, send, drop }
+    var on = false
+    // `tap`: a .cancel that is the key's own short press, not a shortcut or a click.
+    mutating func receive(_ event: KeyHold.Event, tap: Bool) -> Action {
+        switch event {
+        case .begin: return .press
+        case .end: on = true; return .send
+        case .latch: on = false; return .drop
+        case .cancel: if tap { on = true }; return .drop
+        }
+    }
+}
+
 // Escape twice within a second: stop. Three presses are one stop and the start of a new pair.
 struct DoubleEscape {
     private var last: TimeInterval?

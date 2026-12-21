@@ -1,4 +1,4 @@
-"""The Mani bridge refuses tool calls while switched off, survives a restart of the driver proxy and stops before
+"""The Mani bridge answers the eyes itself, refuses tool calls while switched off, survives a restart of the driver proxy and stops before
 a step that cannot be undone."""
 import json
 import os
@@ -41,7 +41,8 @@ class BridgeTest(unittest.TestCase):
         self.off = Path(self.tmp.name) / "mani.off"
         fake = Path(self.tmp.name) / "fake.py"
         fake.write_text(FAKE)
-        env = {**os.environ, "MANI_OFF": str(self.off), "MANI_CHILD": json.dumps([sys.executable, str(fake)])}
+        env = {**os.environ, "MANI_OFF": str(self.off), "MANI_CHILD": json.dumps([sys.executable, str(fake)]),
+               "MANI_DAVANTI": json.dumps({"pid": 4242, "window_id": 7, "app_name": "Safari"})}
         self.bridge = subprocess.Popen([sys.executable, str(BRIDGE)], stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, text=True, env=env)
         self.ident = 0
@@ -61,7 +62,7 @@ class BridgeTest(unittest.TestCase):
         return answer
 
     def test_switch_and_restart(self):
-        self.assertEqual(self.ask("initialize")["result"], {"echo": "initialize"})
+        self.assertEqual(self.ask("initialize")["result"]["echo"], "initialize")
         self.assertEqual(self.ask("tools/call", name="click")["result"], {"echo": "tools/call"})
 
         self.off.write_text("")
@@ -82,6 +83,43 @@ class BridgeTest(unittest.TestCase):
     def refused(self, name, **arguments):
         result = self.ask("tools/call", name=name, arguments=arguments)["result"]
         return result.get("isError") and "non si annulla" in result["content"][0]["text"]
+
+    def test_eyes_answered_here(self):
+        tools = self.ask("tools/list")["result"]["tools"]
+        self.assertIn("guarda", [t["name"] for t in tools])
+        self.off.write_text("")  # read only: the emergency stop does not apply to the eyes
+        seen = self.ask("tools/call", name="guarda", arguments={})["result"]
+        self.assertNotIn("echo", seen)  # never forwarded to the driver
+        self.assertTrue(seen["content"][0]["text"].startswith("Scena adesso: "))
+
+    def test_rules_reach_every_session(self):
+        self.assertIn("ogni sessione", self.ask("initialize")["result"]["instructions"])
+
+    def test_foreground_only_on_the_front_window(self):
+        def sent(name, **arguments):
+            result = self.ask("tools/call", name=name, arguments=arguments)["result"]
+            return result["args"], "background" in json.dumps(result.get("content", []))
+        # In front (window 7 of pid 4242): the gesture stays as asked.
+        args, noted = sent("click", pid=4242, window_id=7, x=1, y=2, delivery_mode="foreground")
+        self.assertEqual((args["delivery_mode"], noted), ("foreground", False))
+        # Another window, even of the same app: background, and the answer says so.
+        args, noted = sent("click", pid=4242, window_id=8, x=1, y=2, delivery_mode="foreground")
+        self.assertEqual((args["delivery_mode"], noted), ("background", True))
+        # Nothing asked: nothing touched.
+        args, noted = sent("click", pid=9, window_id=9, x=1, y=2)
+        self.assertEqual(("delivery_mode" in args, noted), (False, False))
+        # The general mode of a batch is overridden step by step, in both forms of a step.
+        args, noted = sent("run_steps", pid=9, window_id=9, delivery_mode="foreground", steps=[
+            {"click": {"x": 1, "y": 2}}, {"tool": "scroll", "args": {"direction": "down"}},
+            {"hotkey": {"keys": ["cmd", "a"], "pid": 4242, "window_id": 7}}])
+        self.assertTrue(noted)
+        self.assertEqual(args["steps"][0]["click"]["delivery_mode"], "background")
+        self.assertEqual(args["steps"][1]["args"]["delivery_mode"], "background")
+        self.assertNotIn("delivery_mode", args["steps"][2]["hotkey"])
+        # A window brought forward on purpose in the same batch is then in front.
+        args, noted = sent("run_steps", pid=9, window_id=9, delivery_mode="foreground", steps=[
+            {"tool": "bring_to_front", "args": {"pid": 9, "window_id": 9}}, {"click": {"x": 1, "y": 2}}])
+        self.assertEqual(("delivery_mode" in args["steps"][1]["click"], noted), (False, False))
 
     def test_irreversible_steps(self):
         self.ask("initialize")

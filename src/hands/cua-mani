@@ -1,5 +1,5 @@
 #!/bin/sh
-# Mani di Claude Code: Cua Driver, demone «bounded» con il manifest in ~/.cua-driver/manifest-mani.yaml.
+# Mani di Claude Code: Cua Driver, demone in modalità standard, senza elenco di app né strumenti (restano le conferme su pagare, annullare, inviare, cancellare).
 #   cua-mani mcp    avvia il demone se serve e fa da server MCP (lo lancia Claude Code): passa da mani_mcp.py,
 #                   che rifiuta i comandi quando Voce è spenta e riparte da solo se il demone si ferma
 #   cua-mani on     avvia il demone e toglie il blocco dell'interruttore      cua-mani off   ferma il demone
@@ -9,13 +9,11 @@
 CUA=/Applications/CuaDriver.app/Contents/MacOS/cua-driver
 SOCK="$HOME/.cua-driver/mani.sock"
 PID="$HOME/.cua-driver/mani.pid"
-MAN="$HOME/.cua-driver/manifest-mani.yaml"
 BLOCCO="$HOME/.cua-driver/mani.off"
 acceso() { "$CUA" status --socket "$SOCK" >/dev/null 2>&1; }
 accendi() {
   acceso && return 0
-  nohup "$CUA" serve --socket "$SOCK" --pid-file "$PID" --permission-mode bounded \
-    --capability-manifest "$MAN" --approve-capability-manifest \
+  nohup "$CUA" serve --socket "$SOCK" --pid-file "$PID" --permission-mode standard \
     --no-automation-prompts --no-permissions-gate >"$HOME/.cua-driver/mani.log" 2>&1 &
   i=0; while [ $i -lt 40 ]; do acceso && return 0; sleep 0.25; i=$((i+1)); done
   echo "Il demone delle mani non parte: vedi ~/.cua-driver/mani.log" >&2; return 1
