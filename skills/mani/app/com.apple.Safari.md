@@ -1,0 +1,5 @@
+# Safari
+
+1. La scheda Safari su `http://127.0.0.1:18770/` è il microfono. Non navigarci, chiuderla, ricaricarla, né usare Cmd+L o Cmd+W lì. Per un pannello esistente cerca prima le schede di Safari per dominio, anche nelle finestre che mostrano un'altra scheda. Se è univoca, selezionala e porta davanti la sua finestra. Per una destinazione nuova crea prima una scheda dedicata. Verifica la nuova destinazione prima di digitare. Mai riusare l'id della finestra di partenza dopo Cmd+N.
+2. **«Scorri un po'» in Safari.** Anche «scrollami» può arrivare come «scrollamy». Se la scheda e la zona da scorrere sono certe, esegui un solo `scroll` sulla zona, con `element_token` valido oppure coordinate locali `x,y`. Parti da `amount=8` per un movimento breve. Se è richiesto un movimento più ampio usa una sola volta `amount=16`. Riserva i gesti ripetuti alle richieste esplicite. Per una pagina intera con focus sul documento usa `{"scroll":{"direction":"down","by":"page","amount":1}}` senza coordinate. Evita i tasti se il focus può essere su un campo.
+3. Prima di lavorare su un sito o un portale con login leggi `references/siti-web.md` della skill `mani`.

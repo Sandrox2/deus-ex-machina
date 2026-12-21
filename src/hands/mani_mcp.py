@@ -19,17 +19,24 @@ Two jobs:
 5. Never in the user's way. A gesture asked in the foreground on a window that is not the front one is delivered in
    the background instead, and the answer says so: the user keeps working and nothing waits for them to stop.
 6. The rules of use travel with the server instructions, so every session has them, with or without voice or skill.
+7. What is known about an app arrives when the app is touched. The first answer about an app that has a file in
+   skills/mani/app carries that file, once, instead of every session loading what is known about all of them.
+8. Read back what a batch wrote. `type_text` alone reports whether the text is in the field; inside `run_steps` the
+   driver only says "Inserted N char(s)", which is not a confirmation. When a batch ends by typing and reads nothing
+   back, the bridge looks at the field and adds what it found. It never types again.
 
 Launched by `cua-mani mcp`. Messages are one JSON object per line, passed through untouched.
 """
 import base64
 import json
 import os
+import plistlib
 import re
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -69,6 +76,14 @@ DIETRO = ("Consegnato in background: quella finestra non è davanti e l'utente p
           "il gesto non ha avuto effetto agisci sull'elemento (element_token, set_value, invoke_menu). bring_to_front "
           "solo se l'utente vuole vederla.")
 MOSTRA = {"bring_to_front", "launch_app"}
+NOTE = HERE.parents[1] / "skills/mani/app"
+RIPETI_NOTA = 1800  # seconds: a long session may have compacted the note away
+CODA_RILETTA = 40   # the end of the text is enough, and shows a field that cut it short
+RILETTO = {
+    True: "Riletto dopo la scrittura: il testo è nel campo.",
+    False: "Riletto dopo la scrittura: il testo non risulta nel campo. Guarda la finestra prima di riscriverlo, può "
+           "essere finito altrove o essere stato corretto dall'app.",
+    None: "Scrittura non rileggibile in questa finestra: verifica con uno screenshot prima di dirla riuscita."}
 GUARDA = "guarda"
 GUARDA_TOOL = {"name": GUARDA, "description": (
     "Gli occhi: che cosa c'è adesso sullo schermo (app davanti, finestra, elemento a fuoco, selezione, scheda di "
@@ -80,9 +95,9 @@ GUARDA_TOOL = {"name": GUARDA, "description": (
         "type": "boolean", "description": "Aggiunge l'immagine di tutto lo schermo. Predefinito false."}}}}
 
 
-def vedi(immagine=False):
+def vedi(scena, immagine=False):
     """Content of a `guarda` answer: the scene in one line, and the screen as a JPEG when asked."""
-    testo = "Scena adesso: " + (occhi.descrivi(occhi.scena()) or "non riesco a leggere lo schermo.")
+    testo = "Scena adesso: " + (occhi.descrivi(scena) or "non riesco a leggere lo schermo.")
     if not immagine:
         return [{"type": "text", "text": testo}]
     with tempfile.TemporaryDirectory(prefix="mani-occhi-") as cartella:
@@ -103,12 +118,51 @@ def irreversibile(etichetta):
 
 
 def percorso_app(pid):
-    """Executable path of a pid, lower case ('' when unknown): tells Spark, Messages and Finder apart."""
+    """Executable path of a pid ('' when unknown): tells the apps apart."""
     try:
         return subprocess.run(["/bin/ps", "-o", "comm=", "-p", str(int(pid))], capture_output=True, text=True,
-                              timeout=2).stdout.strip().lower()
+                              timeout=2).stdout.strip()
     except (OSError, ValueError, subprocess.SubprocessError):
         return ""
+
+
+def pacchetto(percorso):
+    """Bundle id of the app an executable belongs to ('' when there is none)."""
+    m = re.match(r"(.+?\.app)/Contents/", percorso)
+    try:
+        return str(plistlib.loads((Path(m[1]) / "Contents/Info.plist").read_bytes()).get("CFBundleIdentifier") or "") if m else ""
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return ""
+
+
+def nota_di(app):
+    """The note file of an app, by bundle id (the file name) or by one of the names in its title. None without one."""
+    app = str(app or "").strip().lower()
+    for f in sorted(NOTE.glob("*.md")) if app else []:
+        titolo = f.read_text().split("\n", 1)[0].lstrip("# ")
+        if app in (f.stem.lower(), *(n.strip().lower() for n in titolo.split(","))):
+            return f
+    return None
+
+
+def rileggi(finestra, testo):
+    """Is the text in a field of that window? True, False, or None when no field can be read. The session is its own:
+    a read made in the caller's session would void the element tokens it still holds."""
+    comando = json.loads(os.environ.get("MANI_CALL") or "null")  # tests
+    if not comando:
+        if os.environ.get("MANI_CHILD"):
+            return None
+        comando = [occhi.CUA, "call", "--socket", str(occhi.SOCK), "run_steps"]
+    controllo = {"role": "textfield", "value_contains": testo.strip()[-CODA_RILETTA:], "timeout_ms": 500}
+    try:  # through stdin: arguments are visible to every process
+        r = subprocess.run(comando, input=json.dumps({**finestra, "session": "rilettura", "steps": [{"expect": controllo}]}),
+                           capture_output=True, text=True, timeout=3)
+        esito = json.loads(r.stdout)
+        if esito.get("ok") is True:
+            return True
+        return False if (esito.get("steps") or [{}])[0].get("code") == "unexpected_state" else None
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return None
 
 
 def quale_app(nome_o_percorso):
@@ -175,6 +229,10 @@ class Bridge:
         self.snapshot = {}             # snapshot_id -> (pid, window_id)
         self.app_di_pid = {}
         self.dietro = set()            # request ids whose gesture was moved to the background
+        self.note = {}                 # request id -> note to add to its answer
+        self.note_date = {}            # note file -> when it was last given
+        self.pacchetti = {}            # pid -> bundle id
+        self.scritture = {}            # request id -> text a batch ends by typing, still to be read back
 
     def send(self, message):
         self.out.write(json.dumps(message, ensure_ascii=False) + "\n")
@@ -203,6 +261,16 @@ class Bridge:
                             self.aggiungi_conferma(message)
                         elif metodo == "tools/call":
                             self.impara(message.get("result"))
+                        nota = self.note.pop(ident, None)
+                        if nota:
+                            self.segnala(message, nota, "nota_app")
+                        scritto = self.scritture.pop(ident, None)
+                        finestra = self.finestra_scritta(message) if scritto else None
+                        if finestra:
+                            self.locali.add(ident)
+                            threading.Thread(target=self.rispondi_riletto, args=(message, finestra, scritto),
+                                             daemon=True).start()
+                            continue
                     except Exception:
                         pass               # learning names never breaks an answer
                 self.send(message)
@@ -213,6 +281,9 @@ class Bridge:
                     self.send({"jsonrpc": "2.0", "id": ident, "result": {
                         "isError": True, "content": [{"type": "text", "text": CADUTE}]}})
                 self.pending.clear()
+                self.note.clear()
+                self.note_date.clear()     # the notes of the lost answers never arrived
+                self.scritture.clear()
 
     @staticmethod
     def aggiungi_conferma(message):
@@ -233,14 +304,67 @@ class Bridge:
             risultato["instructions"] = "\n\n".join(filter(None, (REGOLE, risultato.get("instructions"))))
 
     @staticmethod
-    def segnala(message):
-        """Say that the gesture went to the background, in both forms a client may read."""
+    def segnala(message, testo=DIETRO, chiave="nota"):
+        """Add a line to an answer (by default, that the gesture went to the background), in both forms a client may read."""
         risultato = message.get("result")
         if not isinstance(risultato, dict):
             return
-        risultato.setdefault("content", []).append({"type": "text", "text": DIETRO})
+        risultato.setdefault("content", []).append({"type": "text", "text": testo})
         if isinstance(risultato.get("structuredContent"), dict):
-            risultato["structuredContent"]["nota"] = DIETRO
+            risultato["structuredContent"][chiave] = testo
+
+    def prendi_nota(self, app):
+        """The note of an app, unless this session was given it a short while ago."""
+        f = nota_di(app)
+        if not f or time.monotonic() - self.note_date.get(f, -RIPETI_NOTA) < RIPETI_NOTA:
+            return None
+        nota = f"Note per usare questa app ({f.stem}), valgono da qui in avanti:\n" + f.read_text().strip()
+        self.note_date[f] = time.monotonic()
+        return nota
+
+    def nota_per(self, nome, args):
+        """The note to send with the answer to this call: the first app it names that has one still to give."""
+        for a in [args, *(argomenti(p)[1] for p in args.get("steps") or [] if isinstance(p, dict))]:
+            if not isinstance(a, dict):
+                continue
+            app, pid = a.get("bundle_id") or a.get("app") or (a.get("name") if nome == "launch_app" else None), a.get("pid")
+            if not app and isinstance(pid, int):
+                if pid not in self.pacchetti:
+                    self.pacchetti[pid] = pacchetto(percorso_app(pid))
+                app = self.pacchetti[pid]
+            nota = self.prendi_nota(app)
+            if nota:
+                return nota
+        return None
+
+    @staticmethod
+    def da_rileggere(nome, args):
+        """The text a batch ends by typing when nothing in the batch reads it back, else None. A key or a click after
+        the text may empty the field: there the outcome is something else, and the caller has to look at it."""
+        passi = args.get("steps")
+        if nome != "run_steps" or args.get("observe") is not None or not isinstance(passi, list) or not passi \
+                or not isinstance(passi[-1], dict) or passi[-1].get("expect"):
+            return None
+        tool, a = argomenti(passi[-1])
+        testo = a.get("text") if tool == "type_text" and isinstance(a, dict) else None
+        return testo if isinstance(testo, str) and testo.strip() else None
+
+    @staticmethod
+    def finestra_scritta(message):
+        """{pid, window_id} the last step of a successful batch acted on, or None."""
+        risultato = message.get("result") or {}
+        dati = risultato.get("structuredContent")
+        if not isinstance(dati, dict):
+            dati = json.loads(risultato["content"][0]["text"])
+        w = dati["steps"][-1]["target"]["window"] if dati.get("ok") is True else {}
+        return {"pid": w["pid"], "window_id": w["window_id"]} if w.get("pid") and w.get("window_id") else None
+
+    def rispondi_riletto(self, message, finestra, testo):
+        """In its own thread, like the eyes: other answers do not wait for this one."""
+        self.segnala(message, RILETTO[rileggi(finestra, testo)], "rilettura")
+        with self.lock:
+            self.locali.discard(message.get("id"))
+            self.send(message)
 
     def e_davanti(self, args, predefiniti, fronte):
         pid, wid = args.get("pid", predefiniti.get("pid")), args.get("window_id", predefiniti.get("window_id"))
@@ -286,7 +410,12 @@ class Bridge:
     def guarda(self, ident, args):
         """Answered in its own thread: the eyes take a few tenths of a second and never block the hands."""
         try:
-            risultato = {"content": vedi(bool(args.get("immagine")))}
+            scena = occhi.scena()
+            risultato = {"content": vedi(scena, bool(args.get("immagine")))}
+            with self.lock:
+                nota = self.prendi_nota(scena.get("bundle"))
+            if nota:
+                risultato["content"].append({"type": "text", "text": nota})
         except Exception as ex:
             risultato = {"isError": True, "content": [{"type": "text", "text": f"Occhi non disponibili ({type(ex).__name__})."}]}
         with self.lock:
@@ -466,6 +595,14 @@ class Bridge:
                     # The gesture lands where the user is not: never wait for them, never take the focus.
                     if self.in_background(params.get("name"), args):
                         self.dietro.add(ident)
+                    try:
+                        nota, scritto = self.nota_per(params.get("name"), args), self.da_rileggere(params.get("name"), args)
+                    except Exception:
+                        nota = scritto = None   # a note or a second look never stops a gesture
+                    if nota:
+                        self.note[ident] = nota
+                    if scritto:
+                        self.scritture[ident] = scritto
         if ident is not None and method:
             with self.lock:
                 self.metodi[ident] = method

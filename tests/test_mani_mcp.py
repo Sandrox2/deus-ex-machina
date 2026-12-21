@@ -2,6 +2,7 @@
 a step that cannot be undone."""
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,11 @@ TREE = {"app_name": "Safari", "pid": 4242, "window_id": 7, "snapshot_id": "s0000
 for line in sys.stdin:
     m = json.loads(line)
     params = m.get("params", {})
+    if params.get("name") == "run_steps" and "scrivi" in params.get("arguments", {}).get("session", ""):
+        result = {"ok": True, "steps": [{"ok": True, "message": "Inserted", "target": {"window": {"pid": 4242, "window_id": 7}}}]}
+        print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": json.dumps(result)}],
+                          "structuredContent": result}}), flush=True)
+        continue
     if params.get("name") == "die":
         sys.exit(0)
     if "id" not in m:
@@ -34,6 +40,17 @@ for line in sys.stdin:
     print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": result}), flush=True)
 '''
 
+# A stand-in for `cua-driver call run_steps`: the field of the window holds "ciao mondo"; "illeggibile" stands for no field to read.
+CALL = r'''
+import json, sys
+m = json.load(sys.stdin)
+cerca = m["steps"][0]["expect"]["value_contains"]
+assert m["session"] == "rilettura" and m["pid"] == 4242
+ok = "ciao mondo".endswith(cerca)
+code = "not_found" if cerca == "illeggibile" else "unexpected_state"
+print(json.dumps({"ok": ok, "steps": [{"ok": ok} if ok else {"ok": ok, "code": code}]}))
+'''
+
 
 class BridgeTest(unittest.TestCase):
     def setUp(self):
@@ -41,7 +58,9 @@ class BridgeTest(unittest.TestCase):
         self.off = Path(self.tmp.name) / "mani.off"
         fake = Path(self.tmp.name) / "fake.py"
         fake.write_text(FAKE)
-        env = {**os.environ, "MANI_OFF": str(self.off), "MANI_CHILD": json.dumps([sys.executable, str(fake)]),
+        call = Path(self.tmp.name) / "call.py"
+        call.write_text(CALL)
+        env = {**os.environ, "MANI_CALL": json.dumps([sys.executable, str(call)]), "MANI_OFF": str(self.off), "MANI_CHILD": json.dumps([sys.executable, str(fake)]),
                "MANI_DAVANTI": json.dumps({"pid": 4242, "window_id": 7, "app_name": "Safari"})}
         self.bridge = subprocess.Popen([sys.executable, str(BRIDGE)], stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, text=True, env=env)
@@ -121,6 +140,36 @@ class BridgeTest(unittest.TestCase):
             {"tool": "bring_to_front", "args": {"pid": 9, "window_id": 9}}, {"click": {"x": 1, "y": 2}}])
         self.assertEqual(("delivery_mode" in args["steps"][1]["click"], noted), (False, False))
 
+    def test_app_notes_arrive_once(self):
+        def note(name, **arguments):
+            result = self.ask("tools/call", name=name, arguments=arguments)["result"]
+            return [c["text"] for c in result.get("content", []) if c["text"].startswith("Note per usare")]
+        self.assertEqual(note("click", app="Un'app senza note"), [])
+        first = note("list_windows", app="Notion")
+        self.assertEqual(len(first), 1)
+        self.assertIn("(notion.id)", first[0])
+        self.assertEqual(note("launch_app", bundle_id="notion.id"), [])              # already given, by any of its names
+        self.assertIn("com.apple.Notes", note("run_steps", steps=[{"click": {"app": "Note", "role": "button"}}])[0])
+        self.assertIn("com.apple.Safari", note("get_window_state", app="safari")[0])
+        self.ask("tools/call", name="die")                                           # answers lost: given again
+        self.assertEqual(len(note("list_windows", app="Notion")), 1)
+
+    def test_batch_that_ends_by_typing_is_read_back(self):
+        def riletto(*steps, **arguments):
+            result = self.ask("tools/call", name="run_steps", arguments={"session": "scrivi", "steps": list(steps), **arguments})["result"]
+            self.assertEqual(result["content"][-1]["text"] if "rilettura" in result["structuredContent"] else None,
+                             result["structuredContent"].get("rilettura"))
+            return result["structuredContent"].get("rilettura", "")
+        self.assertIn("è nel campo", riletto({"type_text": {"text": "ciao mondo"}}))
+        self.assertIn("è nel campo", riletto({"click": {"x": 1, "y": 1}}, {"tool": "type_text", "args": {"text": " mondo\n"}}))
+        self.assertIn("non risulta", riletto({"type_text": {"text": "altro"}}))
+        self.assertIn("non rileggibile", riletto({"type_text": {"text": "illeggibile"}}))
+        # Something already looks at the result, or a key after the text may have emptied the field.
+        self.assertEqual(riletto({"type_text": {"text": "altro"}}, observe={}), "")
+        self.assertEqual(riletto({"type_text": {"text": "altro"}, "expect": {"text": "x"}}), "")
+        self.assertEqual(riletto({"type_text": {"text": "altro"}}, {"press_key": {"key": "tab"}}), "")
+        self.assertEqual(riletto({"click": {"x": 1, "y": 1}}), "")
+
     def test_irreversible_steps(self):
         self.ask("initialize")
         tools = {t["name"]: t for t in self.ask("tools/list")["result"]["tools"]}
@@ -148,6 +197,27 @@ class BridgeTest(unittest.TestCase):
         self.assertFalse(self.refused("type_text", app="Messaggi", text="a domani"))
         self.assertTrue(self.refused("press_key", app="Messages", key="return"))
         self.assertFalse(self.refused("press_key", app="Note", key="return"))
+
+
+class NotesTest(unittest.TestCase):
+    def test_shipped_notes(self):
+        files = sorted((BRIDGE.parents[2] / "skills/mani/app").glob("*.md"))
+        self.assertTrue(files)
+        for f in files:
+            text = f.read_text()
+            self.assertTrue(text.startswith("# "), f.name)
+            self.assertLess(len(text), 2000, f"{f.name}: a note travels with an answer, keep it short")
+
+    def test_bundle_id_from_the_executable(self):
+        sys.path.insert(0, str(BRIDGE.parent))
+        import mani_mcp
+        with tempfile.TemporaryDirectory() as tmp:
+            contents = Path(tmp) / "Una App.app/Contents"
+            contents.mkdir(parents=True)
+            (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "it.prova.app"}))
+            self.assertEqual(mani_mcp.pacchetto(str(contents / "MacOS/Una App")), "it.prova.app")
+            self.assertEqual(mani_mcp.pacchetto(str(contents / "Frameworks/X.app/Contents/MacOS/X")), "it.prova.app")
+        self.assertEqual(mani_mcp.pacchetto("/usr/bin/python3"), "")
 
 
 if __name__ == "__main__":
