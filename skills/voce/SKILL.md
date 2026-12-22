@@ -48,7 +48,7 @@ La trascrizione sbaglia, soprattutto sulle frasi di una o due parole: una parola
 
 La voce vive in una sessione di Claude alla volta, ma non è legata a quella in cui è nata. `voce_apri` in qualsiasi sessione, anche a metà di un lavoro, la prende da quella che la tiene: non serve una sessione nuova. Una sessione con l'ascolto in background che la perde resta raggiungibile: non viene svegliata, e dal menu di Voce l'utente ci riporta la voce con un clic. Se la perde mentre lavora, `voce_ascolta` e `voce_rispondi` lo dicono: il lavoro continua in chat e, come ultima cosa, si chiama `voce_ascolta` una volta, che aspetta lì il ritorno.
 
-1. «Passa la voce a quella del bilancio»: `ListAgents` per trovare la sessione, poi `SendMessage` con «L'utente vuole parlare lì: chiama voce_apri». In alternativa l'utente scrive «voce» in quella finestra.
+1. «Passa la voce a quella del sito»: `ListAgents` per trovare la sessione, poi `SendMessage` con «L'utente vuole parlare lì: chiama voce_apri». In alternativa l'utente scrive «voce» in quella finestra.
 2. «Chiudi la voce»: `voce_chiudi`, che la libera subito e chiude anche l'ascolto in background.
 
 ## Occhi: la scena arriva con la frase
@@ -80,9 +80,9 @@ Ogni frase arriva con una riga `[Scena mentre parlava: …]`: app davanti, fines
    1.2 «Ok, cerco quella mail, qualche secondo.»
 2. Poi la fai **in silenzio** e, finito, `voce_rispondi` con l'esito (e si torna ad ascoltare).
 
-**Più cose nello stesso respiro, o un lavoro lungo** («controlla la posta e la PEC, togli quell'account, vedi se è arrivata la conferma»; una ricerca, una bozza lunga, un documento, codice): non si fanno in fila qui.
+**Più cose nello stesso respiro, o un lavoro lungo** («controlla la posta, riordina i download, vedi se è arrivata la conferma»; una ricerca, una bozza lunga, un documento, codice): non si fanno in fila qui.
 
-1. **Un turno solo, in parallelo**: `voce_rispondi` con una frase che ripete in breve cosa parte («Controllo posta e PEC e tolgo l'account.») e **un aiutante in background per ogni cosa** (strumento Agent, `run_in_background: true`). Poi si ascolta: l'utente può continuare a parlare.
+1. **Un turno solo, in parallelo**: `voce_rispondi` con una frase che ripete in breve cosa parte («Controllo la posta e riordino i download.») e **un aiutante in background per ogni cosa** (strumento Agent, `run_in_background: true`). Poi si ascolta: l'utente può continuare a parlare.
 2. **Il modello più piccolo che basta**: `haiku` per controllare e leggere con gli strumenti che ci sono, `sonnet` per scrivere, il più grande solo per ciò che chiede testa. È una richiesta dell'utente, vale come sua scelta del modello. Leggeri fino a cinque o sei insieme, gli altri due o tre.
 3. **Prompt corto**: cosa controllare o fare, con nomi e date; le parole dell'utente tra virgolette; «rispondi in due righe». L'aiutante non ha sentito la conversazione.
 4. **L'esito deve svegliare l'ascolto**: l'ultima riga del prompt chiede all'aiutante di consegnare una frase alla pagina della voce quando ha finito, con il comando locale previsto per questo se c'è, altrimenti con
@@ -97,7 +97,7 @@ Ogni frase arriva con una riga `[Scena mentre parlava: …]`: app davanti, fines
 
 1. Calendario o un file locale: «un attimo» (sotto i 10 secondi).
 2. Ricerca in un archivio locale, una mail precisa: «qualche secondo».
-3. Posta del giorno nelle tre caselle, una trascrizione di riunione, una ricerca web: «un minuto».
+3. Posta del giorno in tutte le caselle, una trascrizione di riunione, una ricerca web: «un minuto».
 4. Giro, analisi di più fonti, bozza lunga, documento: «un paio di minuti», e si offre: «ti dico io quando ho finito».
 
 ### Se l'utente parla mentre si lavora
@@ -140,7 +140,7 @@ Restano quelle di sempre: invio di inviti, scritture su Notion, cancellazioni, c
 
 ## Cosa non si dice a voce
 
-Quello che Claude dice passa da ElevenLabs (quello che dice l'utente resta sul Mac). Mai leggere ad alta voce chiavi, password, codici, IBAN completi, dati sanitari di pazienti: «È nel file, te lo mostro in chat.»
+Quello che Claude dice passa da ElevenLabs (quello che dice l'utente resta sul Mac). Mai leggere ad alta voce chiavi, password, codici, IBAN completi, dati sanitari: «È nel file, te lo mostro in chat.»
 
 ## Se qualcosa non va
 

@@ -16,7 +16,7 @@ Riferimento della skill `mani`, da leggere prima di lavorare su un sito. Provato
 10. **Scorrere**: `scroll` con `by:"page"` e `amount:1`, una schermata alla volta, poi uno screenshot. Se il cursore della pagina è dentro un campo di testo le frecce e la rotella a righe non muovono niente: dopo aver scritto si preme `return` e si scorre per pagina.
 11. **Checkpoint.** Su un portale con moduli si salva dopo ogni sezione (il tasto di salvataggio in bozza è un passo normale) e lo stato di ciò che è compilato si scrive subito in un file del lavoro: una sessione scaduta non perde niente.
 12. **L'ultimo passo irreversibile non entra mai in `steps`.** Invio, pagamento, pubblicazione, firma, ritiro, cancellazione, prenotazione: si compila tutto, ci si ferma un passo prima, si dice cosa sta per succedere e si aspetta l'ok esplicito. Il ponte di Mani ferma da solo i clic su elementi con quei nomi (vedi «Conferme» nella skill); un pulsante con un nome diverso o un clic a coordinate passano, quindi la regola resta.
-13. **Siti delicati** (social, profili di persone): solo lettura, ritmo umano e irregolare, pochi passi per sessione, nessuna azione senza ok esplicito.
+13. **Siti delicati** (social, profili di persone): solo lettura, con calma, pochi passi per sessione, nessuna azione senza ok esplicito.
 14. **Scaricamenti** in `~/Downloads`, con il nome vero.
 
 ## Insidie viste
