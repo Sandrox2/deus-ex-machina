@@ -105,6 +105,16 @@ class Router(unittest.TestCase):
             self.assertIsNone(r.regola("Apri su Notion Vendite e sposta"))
         self.model.assert_not_called()
 
+    def test_reload(self):
+        with patch.object(r, "app_davanti", return_value="Safari"):
+            for phrase in ("Aggiorna", "Ok, ricarica la pagina.", "Fai refresh", "Aggiorna, per favore"):
+                self.assertEqual((r.percorso(phrase), r.regola(phrase)), ("modello", {"azione": "ricarica"}), phrase)
+            for phrase in ("Sì, aggiorna pure", "Ok, aggiorna il file", "Perfetto, aggiorna le note", "Non aggiornare"):
+                self.assertEqual((r.percorso(phrase), r.regola(phrase)), ("claude", None), phrase)
+        with patch.object(r, "app_davanti", return_value="Notion"):
+            self.assertIsNone(r.regola("Aggiorna"))
+        self.assertTrue(r.fissa("Torna su"))
+
     def test_ready(self):
         r.anticipa(REQUEST, "3")
         r.anticipa(REQUEST, "3")

@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src/hands"))
@@ -70,6 +70,16 @@ class Early(unittest.TestCase):
             self.assertNotIn("partita", nl.aggiorna(phrase, phrase, False, True), phrase)
         self.scroll.assert_not_called()                # a scroll started on "Scorri" could not be taken back for "su"
 
+    def test_top_of_the_page(self):
+        for phrase in ("Torna su", "Ok, torna su.", "Vai in cima alla pagina", "Torna tutto su, per favore"):
+            self.assertNotIn("partita", nl.aggiorna(phrase, phrase, False, True), phrase)
+            self.assertEqual(nl.aggiorna(phrase, phrase, True)["azione"], "scroll", phrase)
+            self.scroll.assert_called_with(direzione="up", quanti=nl.FINO_IN_FONDO)
+        self.scroll.reset_mock()
+        for phrase in ("Vai su", "Dai, vai su.", "Torna su quella mail", "Non tornare su"):
+            self.assertEqual(nl.aggiorna(phrase, phrase, True), {"gestita": False}, phrase)
+        self.scroll.assert_not_called()
+
     def test_held_back(self):
         for phrase in ("No, apri YouTube e cerca", "Apri YouTube e non cercare", "Aspetta, apri Safari e vai",
                        "Chiudi la scheda e apri Safari", "Apri Note e scrivi ciao a tutti"):
@@ -82,6 +92,24 @@ class Early(unittest.TestCase):
         self.assertTrue(nl.aggiorna("e", "Apri YouTube", True)["gestita"])
         with patch.object(nl, "ANTICIPO", False):                                             # the switch in config.json
             self.assertEqual(nl.aggiorna("f", "Apri YouTube e cerca", False), {"gestita": False})
+
+
+
+class Page(unittest.TestCase):
+    """A page that moves by itself needs no mouse wheel; when it cannot be told, there is no second gesture."""
+    def scrolls(self, answer, **how):
+        with patch.object(nl.subprocess, "run", side_effect=answer) as run, \
+                patch.object(nl.subprocess, "check_output", return_value="0") as wheel:
+            return nl.scorri_safari(**how), run.call_args.args[0][-1], wheel.called
+
+    def test_page_or_wheel(self):
+        moved, still = (lambda *a, **k: Mock(stdout="1.0\n")), (lambda *a, **k: Mock(stdout="0.0\n"))
+        self.assertEqual(self.scrolls(moved), ({"gestita": True, "azione": "scroll"}, "0.80", False))
+        self.assertEqual(self.scrolls(moved, direzione="up", quanti=5)[1:], ("-0.40", False))
+        self.assertEqual(self.scrolls(moved, direzione="up", quanti=nl.FINO_IN_FONDO)[1:], ("-1000000.00", False))
+        self.assertTrue(self.scrolls(still)[2])
+        late, _, wheel = self.scrolls(nl.subprocess.TimeoutExpired("osascript", 2))
+        self.assertEqual((late["gestita"], "avviso" in late, wheel), (True, True, False))
 
 
 if __name__ == "__main__":

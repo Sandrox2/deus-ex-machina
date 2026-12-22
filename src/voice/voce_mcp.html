@@ -185,6 +185,7 @@ function eco(testo, risposta) {
   // «No» ha due lettere. Anche «no, non aprire Note» può ripetere quasi tutta la risposta.
   const inizio = testo.trim().toLowerCase().replace(/^[^\p{L}]+/u, "");
   if (/^(no|non|stop|ferma|fermati|aspetta|annulla|basta|lascia stare)\b/u.test(inizio)) return false;
+  if (/^s[ìi][.!]*$/u.test(inizio)) return /(?<!\p{L})sì(?!\p{L})/iu.test(risposta);  // solo se l'ha appena detto Claude
   const parole = (t) => t.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/).filter((p) => p.length > 2);
   const mie = new Set(parole(risposta)), sue = parole(testo);
   if (!sue.length) return true;

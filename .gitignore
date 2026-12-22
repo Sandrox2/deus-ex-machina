@@ -1,4 +1,5 @@
 config/config.json
+config/correzioni.json
 .env
 data/
 *.log

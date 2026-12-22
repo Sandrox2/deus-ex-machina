@@ -319,6 +319,26 @@ def registra(evento: str, testo: str = ""):
         pass
 
 
+CORREZIONI = config.FILE_CONFIG.parent / "correzioni.json"  # dell'utente, ignorato da git
+
+
+def corretta(testo: str, finita: bool) -> str:
+    """Le correzioni dell'utente valgono per ogni lettura, non solo per l'ultima: un comando può partire già alla prima
+    pausa. Il file si rilegge ogni volta, così una riga aggiunta vale subito. Se è rotto il testo resta com'è, e il
+    registro lo dice."""
+    try:
+        nuovo = lettura.correggi(testo, json.loads(CORREZIONI.read_text(encoding="utf-8-sig"))) if testo else testo
+    except FileNotFoundError:
+        return testo
+    except (OSError, ValueError, AttributeError) as ex:
+        if finita:
+            registra("correzioni_ko", f"{type(ex).__name__} {ex}")
+        return testo
+    if finita and nuovo != testo:
+        registra("corretta", f"«{testo}» → «{nuovo}»")
+    return nuovo
+
+
 lavori: "queue.Queue" = None  # MLX lega i suoi stream al thread: carica e trascrive sempre lo stesso thread
 
 
@@ -450,7 +470,8 @@ class Gestore(BaseHTTPRequestHandler):
             registra("dettatura", f"{time.time() - t:.2f}s {len(audio) / 16000:.1f}s audio" + (" ko" if testo is None else ""))
             self._json({} if testo is None else {"testo": testo}, 503 if testo is None else 200)
             return
-        testo = trascrivi_frase(audio, not live or live[2] == "fine")
+        finita = not live or live[2] == "fine"
+        testo = corretta(trascrivi_frase(audio, finita), finita)
         if live:
             fine = live[2] == "fine"
             esito = note_live.aggiorna(live[1], testo, fine, live[2] == "pausa")

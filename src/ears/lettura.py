@@ -26,6 +26,11 @@ def norma(testo: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", testo.casefold()).split())
 
 
+def correggi(testo: str, mappa: dict) -> str:
+    """La frase intera, se è fra le correzioni dell'utente ({"sentito": "voluto"}), diventa quella voluta."""
+    return {norma(k): v for k, v in mappa.items() if norma(k) and isinstance(v, str)}.get(norma(testo), testo)
+
+
 def altro_alfabeto(testo: str) -> bool:
     """«Спін» per «SPID»: lettere che in italiano non esistono."""
     return any(c.isalpha() and "LATIN" not in unicodedata.name(c, "") for c in testo)

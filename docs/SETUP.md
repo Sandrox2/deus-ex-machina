@@ -9,6 +9,7 @@ Use one installation per person on an Apple Silicon Mac. The microphone page and
 - Install Cua Driver in `/Applications/CuaDriver.app`. The development Mac uses 0.73.7. Review its Accessibility and Screen Recording permissions in macOS System Settings.
 - Permissions asked by macOS when they are first needed. Voce.app: **Microphone**, and **Accessibility** for dictation, push to talk and Escape twice. The terminal that runs Claude Code: **Accessibility**, so that Claude knows what is in front of you when you speak, **Automation** of the apps it is asked to use directly (Safari, also for the address of the page, Notes, Music), and **Screen Recording** for the picture of the screen. Without them voice still works, and what cannot be read is left out of what Claude is told.
 - Use [Voce.app](MAC.md) or Safari for the microphone. The first run downloads Python dependencies and, with local transcription, the Parakeet model. The microphone page loads pinned VAD and ONNX libraries from jsDelivr.
+- Optional, to scroll pages in Safari at once: *Allow JavaScript from Apple Events* in its *Settings › Developer* (which appears after *Show features for web developers* in *Advanced*). The page then scrolls itself. It lets every app that macOS allows to control Safari run scripts in your pages. Without it Voce turns the mouse wheel, which is slower and may stop short of the top of a very long page.
 - For the default experience, use your own TypeSafe key for Jev and ElevenLabs key for speech. Without Jev, unrecognized commands fall back to Claude. The Mac can speak when cloud voices are unavailable. Gemini is optional.
 
 ## 2. Create and review local settings
@@ -90,6 +91,8 @@ Each finished phrase is transcribed by one engine, never two in a row. Which one
 On 54 short synthetic Italian phrases ElevenLabs with Italian fixed got 40 right, Parakeet 26, Whisper on the Mac 24. Real voices will differ. `parole` lists names and acronyms you say often, up to 100: a cloud service receives them as vocabulary, Whisper only the first four because a longer prompt made it worse.
 
 Parakeet writes the words in the capsule while you speak whatever the language, and transcribes when the chosen engine does not answer. With **Automatica**, `"seconda_lettura": true` (default) lets Whisper reread phrases up to four seconds, which costs half a second. `"parakeet": false` skips Parakeet and MLX entirely, for example on an Intel Mac: then **Automatica** also goes to the cloud service. `python3 scripts/setup.py --check` reports a missing key. `trascrizione_modello` overrides the model.
+
+Phrases that keep coming out wrong in a conversation can be fixed in `correzioni.json`, a local file next to `config.json`, read at every phrase: `{"see": "Sì", "file login": "Fai il login"}`. Only a whole phrase is replaced, ignoring case and punctuation. Dictation is not corrected. If nothing changes, look for `correzioni_ko` in `data/voce_registro.jsonl`: the file has a mistake in it.
 
 ## Privacy and permissions
 

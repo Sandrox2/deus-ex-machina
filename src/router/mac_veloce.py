@@ -499,12 +499,20 @@ def clausole(testo):
     return parti
 
 
+# «Aggiorna» è un verbo di tutti i giorni: vale come ricarica solo da solo (o con «pagina») e con Safari davanti.
+RICARICA = re.compile(r"(?:(?:ok|okay|dai|ora|adesso) )*(?:fai (?:un |il )?)?(?:aggiorna|ricarica|refresh)(?: (?:la |questa |della )?pagina)?")
+
+
+def ricarica(testo):
+    return RICARICA.fullmatch(_norma(nl.CORTESE.sub("", testo))) is not None
+
+
 def percorso(testo):
     """Classificazione locale conservativa, senza leggere lo schermo o inviare testo."""
     frase = _norma(testo)
     if not frase or re.search(r"\b(non|no|annulla|aspetta|fermati|stop|basta|lascia stare)\b", frase):
         return "claude"
-    if clausole(testo):
+    if clausole(testo) or ricarica(testo):
         return "modello"
     if re.match(r"^(?:(?:ok|sì|si|allora|ma|e|quindi|ora|adesso) )*"
                 r"(?:come|chi|che|cosa|perché|perche|quando|quanto|dove|quale|quali|cos è|"
@@ -532,6 +540,8 @@ def regola(testo):
         titoli = [k for k in NOTION_PAGINE if _norma(k) == pagina[1]]
         if len(titoli) == 1:
             return {"azione": "notion_apri", "pagina": titoli[0]}
+    if ricarica(testo) and app_davanti() == "Safari":
+        return {"azione": "ricarica"}
     return None
 
 
@@ -566,7 +576,7 @@ def scarta(giro):
 def fissa(testo):
     """La frase è già un comando delle regole fisse di note_live: non serve né il modello né una seconda lettura."""
     semplice = nl.CORTESE.sub("", testo.strip())
-    return any(r.fullmatch(semplice) for r in (nl.APP, nl.SCROLL, nl.VAI_SITO, nl.VOLUME,
+    return any(r.fullmatch(semplice) for r in (nl.APP, nl.SCROLL, nl.IN_CIMA, nl.VAI_SITO, nl.VOLUME,
                                                 nl.MUSICA, nl.VAI_SCHEDA, nl.CHIUDI_SCHEDA))
 
 

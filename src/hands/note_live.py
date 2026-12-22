@@ -51,6 +51,9 @@ VAI_SITO = re.compile(r"^(?:(?:ok|okay|perfetto|ora|adesso|dai)[,.\s]+)*(?:(?:ap
                       r"(" + "|".join(sorted((re.escape(s) for s in SITI), key=len, reverse=True)) + r")"
                       r"(?:\s+su safari)?[.!?\s]*$", re.I)
 SCROLL = re.compile(r"^(?:(?:ok|dai|ora|vai)[, ]+)?(?:scrolla|scorri)(?: (?:un (?:altro )?po['’]?|ancora|a quella velocità|più lentamente|più piano|più veloce))?(?: (?:verso (?:l['’]|il )?|in )?(su|giù|giu|alto|basso))?(?:[, ]+vai)?[.! ]*$", re.I)
+# «Vai su» da solo no: può essere una risposta, o l'inizio di «vai su YouTube».
+IN_CIMA = re.compile(r"^(?:(?:ok|okay|dai|ora|adesso)[,. ]+)*(?:torna su|(?:torna|vai) (?:in cima|tutto su))(?: (?:alla|della) pagina)?[.!? ]*$", re.I)
+FINO_IN_FONDO = 50  # scatti: il massimo che il driver accetta; una pagina che si muove da sé arriva fino all'estremo
 NUOVA_SCHEDA = re.compile(r"^(?:(?:vai su|apri) safari[, ]+)?apri (?:una )?nuova scheda(?: (?:su|in|di) safari)?[.! ]*$", re.I)
 CORTESE = re.compile(r"[,.\s]+(?:per favore|grazie|per piacere)[.!?\s]*$", re.I)
 VAI_SCHEDA = re.compile(r"^(?:(?:ok|okay|perfetto|ora|adesso|vabbè)[,.\s]+)*(?:vai (?:qui )?(?:su|in quella schermata di)|apri|mostrami|torna su)\s+(x|ics|twitter|you\s?tube)(?:[, ]+e\s+((?:fai|fa|f['’]) una scrollata|scorri|scrolla))?[.!?\s]*$", re.I)
@@ -117,8 +120,36 @@ tell application "Safari"
 end tell'''
 
 
+SCORRI_PAGINA = '''on run argv
+    if application "Safari" is not running then return ""
+    tell application "Safari"
+        if not frontmost or (count of windows) is 0 then return ""
+        if URL of current tab of front window starts with "http://127.0.0.1:18770/" then return ""
+        return do JavaScript "(function(v){var e=document.scrollingElement,ferma=[document.documentElement,document.body].some(function(n){return n&&/hidden|clip/.test(getComputedStyle(n).overflowY)});if(!e||ferma||e.scrollHeight<innerHeight*1.25||(v>0?scrollY+innerHeight>=e.scrollHeight-2:scrollY<=2))return 0;scrollBy({top:v*innerHeight,behavior:'smooth'});return 1})(" & item 1 of argv & ")" in current tab of front window
+    end tell
+end run'''
+
+
+def scorri_pagina(direzione, quanti):
+    """La pagina si muove da sé, in un decimo di secondo. False se non è il documento a scorrere (riquadri interni, un
+    dialogo aperto, JavaScript dagli eventi Apple spento): allora resta la rotellina. None se Safari non risponde in
+    tempo: può averlo fatto lo stesso, e un secondo gesto farebbe due schermate."""
+    passi = (10 ** 6 if quanti >= FINO_IN_FONDO else 0.8 if quanti == 10 else quanti * 0.08) * (1 if direzione == "down" else -1)
+    try:
+        r = subprocess.run(["/usr/bin/osascript", "-e", SCORRI_PAGINA, "--", f"{passi:.2f}"],
+                           capture_output=True, text=True, timeout=2)
+        return r.stdout.strip() in ("1", "1.0")
+    except subprocess.TimeoutExpired:
+        return None
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def scorri_safari(wid=None, direzione="down", quanti=10):
     """Un solo scorrimento. Se cambia l'app o la finestra, non inviare altri eventi."""
+    fatto = not wid and scorri_pagina(direzione, quanti)
+    if fatto or fatto is None:
+        return {"gestita": True, "azione": "scroll"} if fatto else {"gestita": True, "avviso": "Scorrimento non verificato."}
     try:
         primo = int(subprocess.check_output(["/usr/bin/osascript", "-e", '''
             if application "Safari" is not running then return 0
@@ -392,6 +423,8 @@ class Dettatura:
                     self.anticipo = (comando, esito)
                     return {"gestita": False, "partita": esito.get("azione") or "ferma",
                             "bersaglio": CORTESE.sub("", comando).strip(" .,!?")}
+        if fine and not self.aperta and IN_CIMA.fullmatch(semplice):
+            return scorri_safari(direzione="up", quanti=FINO_IN_FONDO)
         if fine and not self.aperta and (s := SCROLL.fullmatch(semplice)):
             direzione = "up" if (s[1] or "").lower() in ("su", "alto") else "down"
             quanti = 5 if re.search("piano|lentamente", semplice, re.I) else 15 if re.search("veloc", semplice, re.I) else 10

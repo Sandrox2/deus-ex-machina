@@ -33,5 +33,7 @@ async function frames(n, p){
   cb.onVADMisfire();
   assert.equal(vm.runInContext("dettatura",context),null);
   assert.equal(context.eco("No, aspetta", "No, aspetta"), false);
+  assert.equal(context.eco("Sì.", "Vuoi che apra la pagina?"), false);
+  assert.equal(context.eco("Sì.", "Sì, la apro."), true);
   console.log("OK: partial cadence, pause, resumption, misfire and interruption");
 })().catch(err=>{console.error(err); process.exitCode=1;});
