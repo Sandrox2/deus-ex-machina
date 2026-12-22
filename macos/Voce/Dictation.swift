@@ -6,7 +6,7 @@ import Cocoa
 // macOS allows it to an app trusted for Accessibility, the same permission that lets Voce paste.
 final class Keys {
     var onModifier: ((UInt16, UInt64) -> Void)?
-    var onKey: ((UInt16) -> Void)?
+    var onKey: ((UInt16, CGEventFlags) -> Void)?
     var onMouse: (() -> Void)?
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
@@ -45,7 +45,7 @@ final class Keys {
         case .keyDown:
             // The paste Voce posts itself is not the user pressing a key.
             if event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) {
-                onKey?(UInt16(event.getIntegerValueField(.keyboardEventKeycode)))
+                onKey?(UInt16(event.getIntegerValueField(.keyboardEventKeycode)), event.flags)
             }
         default:
             onMouse?()
@@ -63,6 +63,10 @@ final class Recorder {
     private let lock = NSLock()
     private var samples = [Float]()
     private var peak: Float = 0
+    private var on = false
+    private var turn = 0                // which dictation, and which change of its microphone
+    private var changes = 0, changed = 0.0
+    var onLost: (() -> Void)?
 
     private func build() throws -> AVAudioEngine {
         let made = AVAudioEngine()
@@ -79,11 +83,26 @@ final class Recorder {
             self.lock.unlock()
         }
         made.prepare()
-        // Another microphone was plugged in or chosen: the next dictation starts from a fresh engine.
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: made,
-                                                          queue: .main) { [weak self] _ in self?.discard() }
+                                                          queue: .main) { [weak self] _ in self?.change() }
         engine = made
         return made
+    }
+
+    // Another microphone was plugged in or chosen, or a page changed how this one works: a fresh engine. A dictation goes
+    // on with it, after what was already said. Right after a change there may be nothing to open yet: again in a moment.
+    private func change() {
+        discard()
+        lock.lock(); peak = 0; lock.unlock()
+        guard on else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        changes = now - changed > 2 ? 1 : changes + 1
+        changed = now
+        turn += 1
+        guard changes <= 10 else { onLost?(); return }          // ten in a row: there is none
+        if (try? build().start()) != nil { return }
+        let mine = turn
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in if let self, self.turn == mine { self.change() } }
     }
 
     private func discard() {
@@ -100,6 +119,9 @@ final class Recorder {
             discard()
             try build().start()
         }
+        on = true
+        turn += 1
+        changed = 0
     }
 
     var level: Double {
@@ -108,6 +130,7 @@ final class Recorder {
     }
 
     func stop() -> [Float] {
+        on = false
         engine?.stop()
         lock.lock(); defer { lock.unlock() }
         return samples
@@ -190,6 +213,7 @@ enum Paste {
     private let keys = Keys()
     private let recorder = Recorder()
     private var recording = false
+    private var passage: Passage?                 // there once it is sure that this is a dictation, or a phrase to say
     private var cue: DispatchWorkItem?
     private var meter: Timer?
     private var asked = false
@@ -214,8 +238,14 @@ enum Paste {
 
     init() {
         keys.onModifier = { [weak self] code, flags in MainActor.assumeIsolated { self?.modifier(code, flags) } }
-        keys.onKey = { [weak self] code in MainActor.assumeIsolated { self?.key(code) } }
+        keys.onKey = { [weak self] code, flags in MainActor.assumeIsolated { self?.key(code, flags) } }
         keys.onMouse = { [weak self] in MainActor.assumeIsolated { self?.other() } }
+        recorder.onLost = { [weak self] in
+            MainActor.assumeIsolated {
+                self?.onNotice?("Microfono perso: scrivo quello che hai detto")
+                self?.finish()
+            }
+        }
     }
 
     // "none" switches dictation off. Escape twice keeps working either way.
@@ -228,6 +258,7 @@ enum Paste {
     // Called at launch and on every check. Asks once for Accessibility, which covers both hearing the key and
     // pasting, and makes the tap again when the permission arrives: one made before it stays deaf.
     func listen() {
+        letGo()
         let may = Self.mayListen
         if keys.running && tappedWith != may { keys.stop() }
         if !keys.running && keys.start() { tappedWith = may }
@@ -243,31 +274,58 @@ enum Paste {
 
     private func modifier(_ code: UInt16, _ flags: UInt64) {
         let now = ProcessInfo.processInfo.systemUptime
-        guard talks else { talk.reset(); handle(hold?.modifier(code, flags: flags, at: now)); return }
+        goOn()
+        defer { letGo() }
+        guard talks else {
+            talk.reset()
+            handle(hold?.modifier(code, flags: flags, at: now, sure: passage != nil))
+            return
+        }
         hold?.reset()
-        guard let event = talk.modifier(code, flags: flags, at: now) else { return }
+        guard let event = talk.modifier(code, flags: flags, at: now, sure: passage != nil) else { return }
         if event == .latch { talk.reset() }      // here two taps are a choice, not a recording left open
+        if event == .begin { DispatchQueue.main.asyncAfter(deadline: .now() + KeyHold.certain) { [weak self] in self?.goOn() } }
         onTalk?(event, event == .cancel && code == talk.code)
     }
     // A dictation already open is finished as a dictation, even if a conversation starts meanwhile.
     private var talks: Bool { conversing() && !recording }
 
-    private func other(escape: Bool = false, act: Live.Act = .click) {
-        settling.forEach { $0.leave() }
-        guard talks else {
-            switch hold?.other(escape: escape) {
-            case .cancel: cancel(erase: escape)
-            default: live?.moved(act)     // left open with two taps: the user goes on typing and clicking
-            }
-            return
+    // Words were heard, dictation was left open or the key has been down for a second: this is no shortcut. From here on
+    // the user can click, type and go to another window or page: nothing of it ends the dictation.
+    private func goOn() {
+        let talking = talks, key = talking ? talk : hold
+        guard passage == nil, talking || recording else { return }
+        guard hold?.latched == true || live?.shown.isEmpty == false
+            || key?.held(at: ProcessInfo.processInfo.systemUptime) ?? 0 >= KeyHold.certain else { return }
+        passage = Passage(without: key?.holding == true ? key?.flags ?? 0 : 0) { [weak self] way, go in
+            self?.live?.leaving(way, go: go)
         }
-        if let event = talk.other(escape: escape) { onTalk?(event, false) }
+        passage?.start()
+    }
+    // Clicks wait for Voce only while somebody is speaking.
+    private func letGo() {
+        guard !recording, !(talks && talk.holding) else { return }
+        passage?.stop()
+        if let summary = passage?.summary { Trace.write(summary) }
+        passage = nil
     }
 
-    private func key(_ code: UInt16) {
-        let blank = [kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab].contains(Int(code))
-        other(escape: code == UInt16(kVK_Escape), act: blank ? .blank : .letter)
-        if code == UInt16(kVK_Escape), escape.press(at: ProcessInfo.processInfo.systemUptime) { onDoubleEscape?() }
+    private func other(escape: Bool = false, act: Live.Act = .click) {
+        settling.forEach { $0.leave() }
+        goOn()
+        guard talks else {
+            if hold?.other(escape: escape, sure: passage != nil) == .cancel { cancel(erase: escape) } else { live?.moved(act) }
+            return
+        }
+        guard let event = talk.other(escape: escape, sure: passage != nil) else { return }
+        letGo()
+        onTalk?(event, false)
+    }
+
+    private func key(_ code: UInt16, _ flags: CGEventFlags) {
+        let escapes = Int(code) == kVK_Escape
+        other(escape: escapes, act: Live.Act(Int(code), flags))
+        if escapes, escape.press(at: ProcessInfo.processInfo.systemUptime) { onDoubleEscape?() }
     }
 
     private func handle(_ event: KeyHold.Event?) {
@@ -306,6 +364,7 @@ enum Paste {
         let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.recording else { return }
+                self.goOn()
                 self.onState?(self.hold?.latched == true ? "latched" : "recording", self.recorder.level)
                 // Left open and forgotten: write what there is instead of recording for ever.
                 if Date().timeIntervalSince(self.started) > Self.longest { self.finish() }
@@ -328,6 +387,7 @@ enum Paste {
         meter?.invalidate()
         guard recording else { return }
         recording = false
+        letGo()
         _ = recorder.stop()
         live?.drop(erase: erase)
         live = nil
@@ -344,6 +404,7 @@ enum Paste {
         meter?.invalidate()
         guard recording else { return }
         recording = false
+        letGo()
         let samples = recorder.stop(), live = self.live ?? Live(network: network)
         self.live = nil
         guard samples.count >= 4800 else { live.drop(erase: true); onState?("off", 0); return }

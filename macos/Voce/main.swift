@@ -283,7 +283,7 @@ import ServiceManagement
         notesRow.submenu = notesMenu
         menu.addItem(notesRow)
         dictationItem.target = self
-        dictationItem.toolTip = "Senza una conversazione in ascolto. Tieni premuto ⌃, parla, rilascia. Oppure due tocchi di ⌃, parla quanto vuoi, un altro tocco per finire (Esc annulla). Il testo viene scritto dove sta il cursore, trascritto da Parakeet su questo Mac."
+        dictationItem.toolTip = "Senza una conversazione in ascolto. Tieni premuto ⌃, parla, rilascia. Oppure due tocchi di ⌃, parla quanto vuoi, un altro tocco per finire (Esc annulla). Intanto puoi cliccare e cambiare pagina o app: il testo finisce nel campo dove sei quando lasci. Lo trascrive Parakeet, su questo Mac."
         settings.addItem(dictationItem)
         liveItem.target = self
         liveItem.toolTip = "Le parole compaiono mentre le dici e si correggono al rilascio. Senza la spunta il testo arriva tutto insieme alla fine."
