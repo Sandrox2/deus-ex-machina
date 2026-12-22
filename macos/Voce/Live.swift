@@ -14,7 +14,7 @@ protocol Spot {
     func leaves(by point: CGPoint) -> Bool
     func takeBack(_ ours: String, go: () -> Bool) -> Bool
     func deselect(after ours: String) -> Bool
-    func regain(after ours: String) -> Bool
+    func regain(after ours: String, clicked: CGPoint) -> Bool
     func type(_ text: String)
     func erase(_ count: Int)
 }
@@ -174,8 +174,8 @@ struct Place: Spot {
     }
     // A click on a button, or on nothing, takes the keyboard from the field and may give it to nobody. It comes back here if
     // the user is still in this window, with the cursor after our words: some editors would put it at the beginning.
-    func regain(after ours: String) -> Bool {
-        guard readable, let window, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+    func regain(after ours: String, clicked: CGPoint) -> Bool {
+        guard readable, isFree(clicked), let window, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               let front = Self.other(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute), CFEqual(front, window),
               AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else { return false }
         let limit = ProcessInfo.processInfo.systemUptime + 0.2
@@ -189,6 +189,20 @@ struct Place: Spot {
               let all = text(before: CFRange(location: count, length: 0), count) else { return true }
         let there = (all as NSString).range(of: ours, options: .backwards)
         return there.location == NSNotFound || select(CFRange(location: there.location + there.length, length: 0))
+    }
+    // Nobody has the keyboard, that is the page the field is in, or the button that was clicked. It is never taken from a
+    // password, a list, a menu or a dialog.
+    private func isFree(_ clicked: CGPoint) -> Bool {
+        guard !IsSecureEventInputEnabled() else { return false }
+        guard let now = Self.other(Self.system, kAXFocusedUIElementAttribute) else { return true }
+        if Self.read(now, kAXRoleAttribute) as? String == kAXButtonRole {
+            var corner = CGPoint.zero, size = CGSize.zero
+            guard let at = Self.read(now, kAXPositionAttribute), CFGetTypeID(at) == AXValueGetTypeID(), AXValueGetValue(at as! AXValue, .cgPoint, &corner),
+                  let of = Self.read(now, kAXSizeAttribute), CFGetTypeID(of) == AXValueGetTypeID(), AXValueGetValue(of as! AXValue, .cgSize, &size)
+            else { return false }
+            return CGRect(origin: corner, size: size).contains(clicked)
+        }
+        return Self.line(up: element) { CFEqual($0, now) }.last.map { CFEqual($0, now) } == true
     }
     // An app may say yes and take a moment, or say yes and do nothing: only what the field shows counts.
     private func select(_ range: CFRange) -> Bool {
@@ -265,7 +279,7 @@ enum Keyboard {
     }
     private var acted: Act?             // the last thing the user did besides speaking
     private var keyed: (any Spot)?      // where, if it was a key typed: nothing is selected there any more
-    private var clicked = Date.distantPast
+    private var clicked = Date.distantPast, point = CGPoint.zero
     private var rest = false            // a long text is written a piece at a time: there is more
     private var landed = false          // the key is up, and the words are where the user was then
     private var left = false            // the user went on after the release: what is written stays as it is
@@ -362,12 +376,16 @@ enum Keyboard {
         }
         guard let home else { return }
         let now = focus()
-        if case .click(let point) = way, !(now ?? home).leaves(by: point) { return }
-        guard let place = now ?? regained(), isHome(place), !isSent(from: place), acted == nil || isOurs(place) else { return }
+        if case .click(let next) = way, !(now ?? home).leaves(by: next) {
+            point = next
+            return
+        }
+        let waits = now == nil && go()          // before the keyboard moves the click must be held, not only waiting its turn
+        guard let place = now ?? (waits ? regained() : nil), isHome(place), !isSent(from: place), acted == nil || isOurs(place) else { return }
         if !away { moves += 1 }
         away = true
         clicked = clock()
-        guard !text.typed.isEmpty, place.takeBack(text.typed, go: go) else { return }
+        guard !text.typed.isEmpty, place.takeBack(text.typed, go: { waits || go() }) else { return }
         back += text.typed.count
         text.wrote("")
         taken = true
@@ -476,7 +494,7 @@ enum Keyboard {
 
     // The user pressed a button near the words, or clicked on nothing, and no field has the keyboard now: theirs again.
     private func regained() -> (any Spot)? {
-        guard let home, acted == .click, !taken, home.regain(after: text.typed) else { return nil }
+        guard let home, acted == .click, !taken, home.regain(after: text.typed, clicked: point) else { return nil }
         return home
     }
 

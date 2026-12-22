@@ -258,7 +258,7 @@ final class Box: Spot {
     let pid: pid_t, window: Int, readable: Bool, clears: Bool, x: Int
     var head: [Letter], chosen = [Letter](), tail: [Letter], harmed = ""        // harmed: the user's, and gone
     var back: () -> Bool = { false }            // the keyboard again, if the user is still in this window
-    func regain(after ours: String) -> Bool { readable && back() }
+    func regain(after ours: String, clicked: CGPoint) -> Bool { readable && back() }
     var isEmpty: Bool { readable && letters.isEmpty }
     init(_ pid: pid_t, _ head: String = "", _ tail: String = "", window: Int = 0, readable: Bool = true, clears: Bool = true) {
         Self.made += 1
