@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Going back from the Mac's screen in Sill to the call no longer locks the Mac. Sill's own lock knows nothing of calls: leave it off, and Voce locks a Mac that was used from away half a minute after you have left it, or when you hang up, never during a call. *Blocca il Mac quando lascio Sill da fuori casa* in *Impostazioni* turns it off.
 - Scrolling a page in Safari is near instant: the page scrolls itself, if [Safari allows it](docs/SETUP.md#1-check-prerequisites). The mouse wheel is still used where it is not the page that scrolls, such as an open dialog or a list inside the page.
 - *Torna su* or *vai in cima* goes back to the top of the page in Safari.
 - *Aggiorna*, *ricarica* or *fai refresh* with Safari in front reloads the page at once, without going through a model.

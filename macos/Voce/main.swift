@@ -184,6 +184,7 @@ import ServiceManagement
     let startup = NSMenuItem(title: "Nuova sessione di Claude a voce", action: #selector(startAssistant), keyEquivalent: "n")
     let phoneItem = NSMenuItem(title: "Chiama dal telefono…", action: #selector(usePhone), keyEquivalent: "")
     let awakeItem = NSMenuItem(title: "Resta sveglio per il telefono (a corrente)", action: #selector(toggleAwake), keyEquivalent: "")
+    let behindItem = NSMenuItem(title: "Blocca il Mac quando lascio Sill da fuori casa", action: #selector(toggleBehind), keyEquivalent: "")
     let forgetItem = NSMenuItem(title: "Dimentica i telefoni abbinati", action: #selector(forgetPhones), keyEquivalent: "")
     let dictationItem = NSMenuItem(title: "Dettatura · tieni ⌃ o due tocchi", action: #selector(toggleDictation), keyEquivalent: "")
     let liveItem = NSMenuItem(title: "Scrivi mentre parlo", action: #selector(toggleLive), keyEquivalent: "")
@@ -300,6 +301,9 @@ import ServiceManagement
         awakeItem.target = self
         awakeItem.toolTip = "In stop il Mac non può rispondere al telefono. Lo schermo si spegne comunque; a batteria o a coperchio chiuso va in stop."
         settings.addItem(awakeItem)
+        behindItem.target = self
+        behindItem.toolTip = "Mezzo minuto dopo, e mai durante una chiamata. Il blocco di Sill va lasciato spento: delle chiamate non sa niente."
+        settings.addItem(behindItem)
         forgetItem.target = self
         settings.addItem(forgetItem)
         add(settings, "Mostra / nascondi capsula", #selector(toggleCapsule))
@@ -450,6 +454,7 @@ import ServiceManagement
     @objc func usePhone() { if phone.calling { phone.hangUp() } else { phone.pair() } }
     @objc func forgetPhones() { phone.forget(); render() }
     @objc func toggleAwake() { phone.reachable.toggle(); render() }
+    @objc func toggleBehind() { phone.closesBehind.toggle(); render() }
     func phoneCalled() {
         state.phone = true
         dropConversation()
@@ -795,6 +800,8 @@ import ServiceManagement
         forgetItem.isHidden = !phone.paired
         awakeItem.isHidden = !phone.paired
         awakeItem.state = phone.reachable ? .on : .off
+        behindItem.isHidden = !phone.paired
+        behindItem.state = phone.closesBehind ? .on : .off
         micItem.title = conversing ? "Spegni Voce" : "Accendi Voce"
         talkItem.state = talk.on ? .on : .off
         talkItem.isEnabled = conversation != nil && !phone.calling

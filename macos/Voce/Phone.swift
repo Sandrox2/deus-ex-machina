@@ -182,6 +182,7 @@ final class PhonePanel: NSWindow {
     private var entering = false
     private var wrong = 0                            // since the Mac was last open: another call is not another chance
     private var openedFromPhone = false
+    private var departure = Departure()
     static let guesses = 5
 
     init(defaults: UserDefaults = .standard, port: UInt16 = PhoneServer.port, home: URL = Connection.home) {
@@ -546,6 +547,7 @@ final class PhonePanel: NSWindow {
             if let way, !way.open { Trace.write("phone: way closed by Tailscale"); shut(); open() }     // restarted, or updated
         }
         if wrong > 0 && !lockScreen().locked { wrong = 0 }
+        if ticks % 5 == 0 { closeBehind() }
         guard calling else { return }
         if let droppedAt, Date().timeIntervalSince(droppedAt) > Self.patience { return end() }
         if ticks % 5 == 0 { put(["t": "vivo"]) }        // silence this long means that the line is dead
@@ -565,6 +567,21 @@ final class PhonePanel: NSWindow {
         } else if !on, let ended = waiting {
             ProcessInfo.processInfo.endActivity(ended)
             waiting = nil
+        }
+    }
+    // A Mac used from away through Sill is not left open.
+    var closesBehind: Bool {
+        get { defaults.object(forKey: "phoneLock") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "phoneLock") }
+    }
+    private func closeBehind() {
+        guard paired && closesBehind else { return departure = Departure() }
+        let before = departure.last
+        if departure.due(watched: LockScreen.watchedFromAway(), locked: lockScreen().locked, calling: calling) {
+            Trace.write("phone: Sill has left, Mac locked")
+            relock()
+        } else if before == nil && departure.last != nil {
+            Trace.write("phone: Sill in use from away")         // the sign is Sill's own, and could change with it
         }
     }
 }

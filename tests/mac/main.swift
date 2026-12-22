@@ -403,6 +403,21 @@ MainActor.assumeIsolated {
     precondition(t.outcome == .forbidden && t.keys.isEmpty, "\(t)")
 }
 print("OK: the lock screen gets the password only in its own field")
+// Used from away through Sill, the Mac is locked behind it: half a minute later, once, never in a call.
+do {
+    var departure = Departure()
+    let start = Date()
+    func due(_ second: Double, watched: Bool = false, locked: Bool = false, calling: Bool = false) -> Bool {
+        departure.due(watched: watched, locked: locked, calling: calling, now: start + second)
+    }
+    precondition(!due(0) && !due(100))                                                                   // nobody has been there
+    precondition(!due(101, watched: true) && !due(120) && !due(125, watched: true) && !due(154))         // it dropped and came back
+    precondition(due(156) && !due(200))
+    precondition(!due(300, watched: true, calling: true) && !due(900, calling: true) && due(901))        // left for the call, then hung up
+    precondition(!due(1000, watched: true) && !due(1010, locked: true) && !due(1100))                    // locked already: whoever opens it is someone else
+    precondition(!due(1200, watched: true, locked: true) && !due(1201, watched: true) && due(1240))      // opened from Sill
+}
+print("OK: a Mac used from away is locked behind whoever leaves it, never in a call")
 // Steady noise from the first moment: without the floor a phrase starts and never ends.
 func phrases(_ floor: Bool) -> (Int, Bool) {
     var ears = Detector(), under = Floor(), ended = 0

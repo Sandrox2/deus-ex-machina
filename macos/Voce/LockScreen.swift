@@ -71,10 +71,31 @@ enum LockScreen {
         var id = IOPMAssertionID(0)
         IOPMAssertionDeclareUserActivity("Chiamata dal telefono" as CFString, kIOPMUserActiveRemote, &id)
     }
+    // A device that is not at home is using this Mac through Sill, which then holds the Mac awake under this name.
+    static func watchedFromAway() -> Bool {
+        var all: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&all) == kIOReturnSuccess,
+              let held = all?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return false }
+        return held.values.joined().contains { $0[kIOPMAssertionNameKey] as? String == "Sill is serving a device connected from away" }
+    }
     // What Control-Command-Q does, by macOS's own function, which is not documented.
     static func lock() {
         guard let login = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY),
               let call = dlsym(login, "SACLockScreenImmediate") else { return Trace.write("phone: could not lock the Mac again") }
         _ = unsafeBitCast(call, to: (@convention(c) () -> Int32).self)()
+    }
+}
+
+// When a Mac that was used from away through Sill is locked behind it. Sill can do it by itself, but it knows nothing of
+// calls: going back from the Mac's screen to the call would lock the Mac in the middle of it.
+struct Departure {
+    static let grace = 30.0                              // seconds: a line that drops and comes back is not a departure
+    private(set) var last: Date?
+    mutating func due(watched: Bool, locked: Bool, calling: Bool, now: Date = Date()) -> Bool {
+        if watched { last = now }
+        if locked { last = nil }                         // from here on, whoever opens it is someone else
+        guard !calling, let last, now.timeIntervalSince(last) > Self.grace else { return false }
+        self.last = nil
+        return true
     }
 }
