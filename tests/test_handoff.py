@@ -53,7 +53,8 @@ class Handoff(unittest.TestCase):
         port = free_port()
         first, second = session(port), session(port)
         first["avvia_pagina"]()
-        self.assertTrue(first["avviato"].is_set() and first["presa_alle"] == 0)
+        self.assertTrue(first["avviato"].is_set())
+        first["registra"].assert_not_called()          # nobody had it: opened, not taken
 
         second["avvia_pagina"]()                       # mid-work in another session: just open it there
         self.assertTrue(second["avviato"].is_set() and second["presa_alle"] > 0)
@@ -64,6 +65,15 @@ class Handoff(unittest.TestCase):
         self.assertTrue(first["avviato"].is_set() and not first["ceduta"].is_set())
         self.assertTrue(second["ceduta"].is_set())
         first["cedi"]()
+
+    def test_opening_after_the_other_window_was_closed_is_wanted_too(self):
+        # Nobody holds the port any more. To the app this is another session: unless it is told that the user asked
+        # for it, it switches the microphone off and Claude waits for a voice that nobody hears.
+        only = session(free_port())
+        before = time.monotonic()
+        only["avvia_pagina"]()
+        self.assertGreaterEqual(only["presa_alle"], before)
+        only["cedi"]()
 
     def test_old_holder_is_reported(self):
         port = free_port()

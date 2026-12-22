@@ -57,6 +57,12 @@ c.pageReady = true
 c.requestMic(true)
 precondition(c.update(server: true, ears: true, pid: 21, handover: true) && c.wantsMic)   // voice moved on request
 precondition(c.update(server: true, ears: true, pid: 22) && !c.wantsMic)                  // unknown session: mic off
+c.requestMic(true)
+_ = c.update(server: false, ears: true, pid: nil)                                          // its window is closed...
+precondition(c.update(server: true, ears: true, pid: 23, handover: true) && c.wantsMic)   // ...and voice opened in another
+c.requestMic(false)
+_ = c.update(server: false, ears: true, pid: nil)
+precondition(c.update(server: true, ears: true, pid: 24, handover: true) && !c.wantsMic)  // switched off stays off
 print("OK: trusted navigation, explicit restart, different session, pause during startup, pause during a call")
 import AVFoundation
 var detector = Detector()

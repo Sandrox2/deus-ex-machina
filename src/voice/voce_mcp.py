@@ -142,7 +142,7 @@ fatte: "collections.deque[tuple[float, str, str]]" = collections.deque(maxlen=5)
 avviato = threading.Event()
 server = None                # il server della pagina, finché questa sessione tiene la voce
 ceduta = threading.Event()   # un'altra sessione di Claude ha preso la voce
-presa_alle = 0.0             # quando questa sessione l'ha presa da un'altra
+presa_alle = 0.0             # quando la voce è stata aperta qui, sempre su richiesta dell'utente
 CEDUTA = ("La voce è passata a un'altra sessione di Claude, su richiesta dell'utente. Qui il giro a voce è finito: "
           "non richiamare voce_ascolta né voce_rispondi. Il lavoro in corso continua in chat.")
 # Con l'ascolto in background la sessione resta raggiungibile: dal menu di Voce la voce torna qui senza svegliare nessuno.
@@ -614,8 +614,10 @@ def avvia_pagina():
     server = nuovo
     threading.Thread(target=nuovo.serve_forever, daemon=True).start()
     ceduta.clear()
+    # Voluto anche quando nessuno la teneva: chiusa la finestra che aveva la voce e aperta in un'altra, Voce.app vedeva
+    # solo una sessione diversa e spegneva il microfono.
+    presa_alle = time.monotonic()
     if passaggio:
-        presa_alle = time.monotonic()
         registra("voce_presa")
     avviato.set()
 
