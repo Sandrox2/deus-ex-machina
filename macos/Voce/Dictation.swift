@@ -64,8 +64,8 @@ final class Recorder {
     private var samples = [Float]()
     private var peak: Float = 0
     private var on = false
-    private var turn = 0                // which dictation
-    private var changes = 0
+    private var turn = 0                // which dictation, and which change of its microphone
+    private var changes = 0, changed = 0.0
     var onLost: (() -> Void)?
 
     private func build() throws -> AVAudioEngine {
@@ -95,11 +95,14 @@ final class Recorder {
         discard()
         lock.lock(); peak = 0; lock.unlock()
         guard on else { return }
-        changes += 1
-        guard changes <= 10 else { onLost?(); return }
+        let now = ProcessInfo.processInfo.systemUptime
+        changes = now - changed > 2 ? 1 : changes + 1
+        changed = now
+        turn += 1
+        guard changes <= 10 else { onLost?(); return }          // ten in a row: there is none
         if (try? build().start()) != nil { return }
-        let now = turn
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in if let self, self.turn == now { self.change() } }
+        let mine = turn
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in if let self, self.turn == mine { self.change() } }
     }
 
     private func discard() {
@@ -118,7 +121,7 @@ final class Recorder {
         }
         on = true
         turn += 1
-        changes = 0
+        changed = 0
     }
 
     var level: Double {
@@ -303,6 +306,7 @@ enum Paste {
     private func letGo() {
         guard !recording, !(talks && talk.holding) else { return }
         passage?.stop()
+        if let summary = passage?.summary { Trace.write(summary) }
         passage = nil
     }
 

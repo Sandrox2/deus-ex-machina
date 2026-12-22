@@ -5,7 +5,7 @@ import Cocoa
 // Somewhere words can be written. The app has one kind, Place; the tests make their own.
 protocol Spot {
     var pid: pid_t { get }
-    var selects: Bool { get }           // something is selected in it
+    var selects: Bool? { get }          // is something selected in it? Nil when the field does not say
     func isSame(as other: any Spot) -> Bool
     func sharesWindow(with other: any Spot) -> Bool
     func before(_ ours: String) -> Place.Before
@@ -100,7 +100,9 @@ struct Place: Spot {
         guard cursor.location > 0 else { return false }
         return text(before: cursor, 1)?.last.map(LiveText.needsSpace)
     }
-    var selects: Bool { cursor().map { $0.length > 0 } ?? false }
+    // A terminal does not say either, but there nothing is typed over.
+    var selects: Bool? { cursor().map { $0.length > 0 } ?? (isWeb ? nil : false) }
+    private var isWeb: Bool { Self.read(element, "AXDOMClassList") != nil || Self.read(element, "AXDOMIdentifier") != nil }
     func isSame(as other: any Spot) -> Bool { (other as? Place).map { CFEqual(element, $0.element) } ?? false }
     func sharesWindow(with other: any Spot) -> Bool {
         guard let its = (other as? Place)?.window, let window else { return window == nil && (other as? Place)?.window == nil }
@@ -142,8 +144,7 @@ struct Place: Spot {
     // already belong to another field, and would delete there. False: the text stays.
     func takeBack(_ ours: String, go: () -> Bool) -> Bool {
         guard let cursor = cursor() else {
-            guard ours.count <= 3000, Self.read(element, "AXDOMClassList") == nil, Self.read(element, "AXDOMIdentifier") == nil,
-                  go() else { return false }
+            guard ours.count <= 3000, !isWeb, go() else { return false }
             erase(ours.count)
             return true
         }
@@ -239,8 +240,10 @@ enum Keyboard {
         }
     }
     private var acted: Act?             // the last thing the user did besides speaking
+    private var keyed: (any Spot)?      // where, if it was a key typed: nothing is selected there any more
     private var clicked = Date.distantPast
     private var rest = false            // a long text is written a piece at a time: there is more
+    private var landed = false          // the key is up, and the words are where the user was then
     private var left = false            // the user went on after the release: what is written stays as it is
     private var told = false            // the capsule is showing the words
     private(set) var shown = ""         // the last text the ears gave while the key was down
@@ -314,6 +317,7 @@ enum Keyboard {
     func moved(_ act: Act) {
         if act == .click {
             clicked = clock()
+            keyed = nil
         } else if !away {
             text.close()
             home = nil
@@ -324,16 +328,15 @@ enum Keyboard {
     // A click or a key is about to reach an app (Passage). If it leads out of the field, this is the last moment to take
     // the words back. A key about to be typed only tells where the user is: a gesture leads elsewhere and nobody hears of it.
     func leaving(_ way: Passage.Way, go: () -> Bool) {
-        guard home != nil, !away else { return }
-        let place = focus(), here = place.map(isHome) ?? false
         if case .key = way {
-            if go(), !here {
-                away = true
-                moves += 1
-            }
+            let place = focus(), here = place.map(isHome) ?? false
+            guard go() else { return }
+            keyed = place
+            if !here && !away { moves += 1 }
+            away = !here
             return
         }
-        guard here, let place, acted == nil || isOurs(place) else { return }
+        guard home != nil, !away, let place = focus(), isHome(place), acted == nil || isOurs(place) else { return }
         if case .click(let point) = way, !place.leaves(by: point) { return }
         away = true
         clicked = clock()
@@ -345,14 +348,16 @@ enum Keyboard {
     }
 
     // The same after the release, with the last words still on their way: they must not land in the next thing the
-    // user does, a prompt just sent or another field. With nothing written yet, the new place is the right one.
-    func leave() { if home != nil && !away && !text.typed.isEmpty { left = true } }
+    // user does, a prompt just sent or another field. With nothing written yet, or a click so fresh that nobody knows
+    // where it leads, the new place is the right one.
+    func leave() { if typed > 0 && !away && (landed || clock().timeIntervalSince(clicked) > Self.arrives) { left = true } }
 
     // The key is up. What has been heard so far goes at once where the user is, if it is not there yet: whatever the user
     // does while the last reading is on its way, this is the field.
     func land() async {
         await arrived()
-        if away || home == nil, !shown.isEmpty { _ = await put(shown) }
+        if !shown.isEmpty { _ = await put(shown) }
+        landed = true
     }
     // The whole text, or nil when the service does not answer.
     func finish(_ samples: [Float]) async -> String? {
@@ -463,9 +468,11 @@ enum Keyboard {
         if let act = acted {
             // Selected while speaking, to copy it as far as anyone knows: nothing is typed over it. At the release the words
             // take its place, as anything pasted would, unless they are in this field already: then they go on beside it.
-            if place.selects {
+            // A field that does not say may have something selected, unless a key has just been typed in it.
+            let selects = place.selects
+            if selects ?? !(keyed?.isSame(as: place) ?? false) {
                 away = !released
-                guard released, !text.isHere || place.deselect(after: text.typed) else { return false }
+                guard released, selects == nil || !text.isHere || place.deselect(after: text.typed) else { return false }
             }
             // Unless the words are still right before the cursor, it is somewhere new. A field that cannot be read does not
             // say what is there: after a letter typed by hand, or a click that may have moved nothing, a space.

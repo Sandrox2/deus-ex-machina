@@ -12,15 +12,20 @@ final class Passage: @unchecked Sendable {
     enum Way { case click(CGPoint), shortcut, key }
     typealias Leaving = @MainActor (Way, () -> Bool) -> Void
     static let patience = 0.15
-    private let held: UInt64        // the flags of the key that is down all the while; 0 when dictation was left open
+    private let key: UInt64         // the flags of the key that is down all the while; 0 when dictation was left open
     private let leaving: Leaving
     private let lock = NSLock()
     private var tap: CFMachPort?
     private var loop: CFRunLoop?
     private var over = false
+    private var held = 0, longest = 0.0     // for the trace
+    var summary: String? {
+        lock.lock(); defer { lock.unlock() }
+        return held == 0 ? nil : "passage: \(held) events waited, longest \(Int(longest * 1000)) ms"
+    }
 
     init(without held: UInt64, leaving: @escaping Leaving) {
-        self.held = held
+        key = held
         self.leaving = leaving
     }
 
@@ -67,7 +72,7 @@ final class Passage: @unchecked Sendable {
         case .keyDown where key != kVK_Escape && Live.Act(key, event.flags) != .click: ask(.key)
         default: break
         }
-        Self.free(type, event, of: held)
+        Self.free(type, event, of: self.key)
     }
 
     // The held key is no part of what the mouse does, of Return, or of a shortcut with Command: Command-Tab with Control
@@ -94,12 +99,15 @@ final class Passage: @unchecked Sendable {
     // from then on the event waits until it is done, or the deletions would land in the next field. If the time was up
     // first, `go` says no and nothing is touched.
     private func ask(_ way: Way) {
-        let turn = Turn(), done = DispatchSemaphore(value: 0), leaving = leaving
+        let turn = Turn(), done = DispatchSemaphore(value: 0), leaving = leaving, since = ProcessInfo.processInfo.systemUptime
         DispatchQueue.main.async {
             MainActor.assumeIsolated { leaving(way) { turn.take() } }
             done.signal()
         }
         if done.wait(timeout: .now() + Self.patience) == .timedOut, !turn.take() { _ = done.wait(timeout: .now() + 0.5) }
+        lock.lock(); defer { lock.unlock() }
+        held += 1
+        longest = max(longest, ProcessInfo.processInfo.systemUptime - since)
     }
 
     // Whoever comes first: the field being cleared, or the event that has waited enough.

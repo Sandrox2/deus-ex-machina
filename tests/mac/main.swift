@@ -233,6 +233,14 @@ precondition(LiveText.same("l’altro “ieri”", "l'altro \"ieri\"") && !LiveT
 let long = LiveText.chunks("Perché l’età è così, e poi finisce 👩‍⚕️👩‍⚕️👩‍⚕️👩‍⚕️👩‍⚕️ qui")
 precondition(long.allSatisfy { $0.count <= 20 } && long.map { String(decoding: $0, as: UTF16.self) }.joined().hasSuffix("👩‍⚕️ qui"))
 precondition(LiveText.chunks("").isEmpty)
+// Words set aside are the same words after the ears have joined two of them, or parted one; a number, or a word said twice, is no such thing.
+func after(_ aside: String, _ reading: String) -> String { var text = LiveText(); text.wrote(aside); text.close(); return text.wanted(reading) }
+precondition(after("manda la e mail", "Manda la email poi chiama. ") == "poi chiama. ")
+precondition(after("manda la email", "Manda la e mail. Poi chiama. ") == "Poi chiama. ")
+precondition(after("ventitré", "23 persone") == "persone" && after("no", "No no no") == "no no" && after("a", "Ha casa") == "casa")
+precondition(after("uno due", "Uno due") == "" && after("uno due tre quattro cinque", "Uno") == "")
+var joined = LiveText(); joined.wrote("Manda la e mail")
+precondition(joined.more(of: "Manda la email poi chiama") == " poi chiama")
 // Letters go only where text is written.
 precondition(LiveText.editable(role: "AXTextArea", subrole: "", writable: false, ancestor: false))        // Terminal, too
 precondition(LiveText.editable(role: "AXGroup", subrole: "", writable: false, ancestor: true))            // a rich web editor
@@ -260,19 +268,20 @@ final class Box: Spot {
     var added: String { String(letters.filter { $0.whose == .ours }.map(\.c)) }
     private func gone(_ letters: some Sequence<Letter>) { harmed += String(letters.filter { $0.whose != .ours }.map(\.c)) }
 
-    var selects: Bool { readable && !chosen.isEmpty }
+    private var shows: Bool { readable && !chosen.isEmpty }
+    var selects: Bool? { readable || clears ? shows : nil }
     func isSame(as other: any Spot) -> Bool { other as? Box === self }
     func sharesWindow(with other: any Spot) -> Bool { (other as? Box)?.window == window }
     func before(_ ours: String) -> Place.Before {
         let count = min(ours.count, head.count)
         guard readable, count > 0 else { return .unknown }
-        return String(head.suffix(count).map(\.c)) == ours.suffix(count) ? .ours(selected: selects) : .changed
+        return String(head.suffix(count).map(\.c)) == ours.suffix(count) ? .ours(selected: shows) : .changed
     }
     func needsSpace() -> Bool? { readable ? head.last.map { LiveText.needsSpace(after: $0.c) } ?? false : nil }
     func leaves(by point: CGPoint) -> Bool { point.x != CGFloat(x) && point.x >= 0 }
     func takeBack(_ ours: String, go: () -> Bool) -> Bool {
         guard clears, !readable || String(head.map(\.c)).hasSuffix(ours), go() else { return false }
-        erase(ours.count + (selects ? 1 : 0))
+        erase(ours.count + (shows ? 1 : 0))
         return true
     }
     func deselect(after ours: String) -> Bool {
@@ -283,7 +292,7 @@ final class Box: Spot {
     func type(_ more: String) { gone(chosen); chosen = []; head += more.map { ($0, .ours) } }
     func erase(_ count: Int) {
         var count = count
-        if count > 0, selects { gone(chosen); chosen = []; count -= 1 }
+        if count > 0, shows { gone(chosen); chosen = []; count -= 1 }
         gone(head.suffix(count))
         head.removeLast(min(count, head.count))
     }
@@ -429,6 +438,35 @@ final class Box: Spot {
     let there = Box(2), later = Box(3); desk = Desk(Box(1)); desk.say("Uno due"); desk.click(there)
     precondition(desk.release("Uno due tre. ") { precondition(there.text == "Uno due"); desk.live.leave(); desk.front = later } == .history)
     precondition(there.text == "Uno due" && later.text.isEmpty && desk.pasted.isEmpty)
+    // Also when the cursor had just been moved there, a button pressed or a prompt sent.
+    for how in 0..<3 {
+        let first = Box(2, "Nota: ", " fine"), next = Box(3)
+        desk = Desk(first); desk.say("Ci vediamo")
+        if how == 0 { desk.select { $0.select(5); $0.deselected() } } else if how == 1 { desk.press() } else { desk.type("\n") }
+        desk.now += 1; desk.say("Ci vediamo")
+        precondition(desk.release("Ci vediamo domani. ") { desk.live.leave(); desk.front = next } == .history && next.text.isEmpty && first.added == "Ci vediamo", "\(how)")
+    }
+    // And when the key is up so soon that nothing had been heard since the last step.
+    for how in 0..<2 {
+        let last = Box(3), next = Box(5)
+        desk = Desk(Box(2, "Nota: ", " fine")); desk.say("Ci vediamo")
+        if how == 0 { desk.select { $0.select(5); $0.deselected() }; desk.shortcut(last) } else { desk.swipe(last) }
+        precondition(desk.release("Ci vediamo. ") { precondition(last.text == "Ci vediamo"); desk.live.leave(); desk.front = next } == .written && next.text.isEmpty)
+    }
+    // A page that cannot be read does not say what is selected: after a click there the words wait for the release.
+    let page = Box(4, "Ciao, ", "CODICE", readable: false, clears: false)
+    desk = Desk(page); desk.say("Uno"); desk.select { $0.select(6) }; desk.now += 1; desk.say("Uno due")
+    precondition(page.text == "Ciao, UnoCODICE" && page.harmed.isEmpty)
+    desk.select { $0.deselected() }
+    precondition(desk.release("Uno due. ") == .written && page.text == "Ciao, UnoCODICE due. ")
+    // Unless a key is typed there, as after every message of a chat. One typed elsewhere says nothing of that page.
+    for here in [true, false] {
+        let page = Box(4, "", "CODICE", readable: false, clears: false)
+        desk = Desk(page); desk.say("Uno"); desk.select { $0.select(6) }
+        if here { desk.select { $0.deselected() } } else { desk.swipe(mail) }
+        desk.type("\n"); desk.swipe(page); desk.now += 1; desk.say("Uno due")
+        precondition(page.text == (here ? "UnoCODICE\ndue" : "UnoCODICE"))
+    }
     // Escape elsewhere, or here.
     for here in [false, true] {
         let box = Box(7); desk = Desk(box); desk.say("Uno due"); if !here { desk.click(search) }; desk.live.drop(erase: true)
@@ -472,18 +510,18 @@ final class Box: Spot {
     // the user typed something after.
     var most = 0
     for run in 0..<3000 {
-        let boxes = desks()
+        let boxes = desks() + [Box(4, "Web: ", "coda", readable: false, clears: false)]
         var said = 0, fixes = 0, story = [String]()
         var whole: String { (0..<said).map { "p\($0)" }.joined(separator: " ") + String(repeating: "x", count: said == 0 ? 0 : fixes) }
-        desk = Desk(boxes[random(5)])
+        desk = Desk(boxes[random(6)])
         for _ in 0..<random(24) {
-            let next = random(5) == 0 ? nil : boxes[random(5)], what = random(12)
+            let next = random(5) == 0 ? nil : boxes[random(6)], what = random(12)
             switch what {
             case 0: desk.waits = random(4) > 0; desk.click(next); desk.waits = true
             case 1: desk.shortcut(next)
             case 2: desk.swipe(next)
             case 3: if desk.front != nil { desk.type(["K", " ", "\n"][random(3)]) }
-            case 4: if desk.front?.readable == true { let n = 1 + random(6); desk.select { n % 2 == 0 ? $0.select(n) : $0.select(back: n) } }
+            case 4: if desk.front?.readable == true || desk.front?.clears == false { let n = 1 + random(6); desk.select { n % 2 == 0 || !$0.readable ? $0.select(n) : $0.select(back: n) } }
             case 5: desk.select { $0.deselected() }
             case 6: fixes += 1; desk.say(whole)
             default: said += 1; fixes = 0; desk.say(whole)
