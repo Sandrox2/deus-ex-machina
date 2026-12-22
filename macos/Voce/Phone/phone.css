@@ -1,0 +1,66 @@
+:root { color-scheme: dark; --arancio: #ff873b; --viola: #a07bff; --riga: rgba(255,255,255,.14); }
+* { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; background: #000; color: #fff; overscroll-behavior: none; overflow: hidden;
+  font: 17px/1.4 -apple-system, system-ui, sans-serif; -webkit-text-size-adjust: 100%; user-select: none; -webkit-user-select: none; }
+body { display: grid; height: 100dvh; grid-template: auto auto minmax(0, 1fr) auto auto / minmax(0, 1fr);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+
+#testa { grid-row: 1; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 10px 16px; font-size: 15px; }
+#punto { width: 9px; height: 9px; border-radius: 50%; background: #777; transform: scale(calc(1 + var(--livello, 0) * 1.2)); }
+body[data-voce=input] #punto, body[data-voce=ready] #punto { background: var(--arancio); }
+body[data-voce=output] #punto { background: var(--viola); }
+
+#mac { grid-row: 2; position: relative; overflow: hidden; touch-action: none; background: #0b0b0b; aspect-ratio: var(--forma, 1.54); }
+#quadro { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; will-change: transform; }
+#velo { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 16px; color: #aaa; font-size: 15px; pointer-events: none; }
+#velo:empty { display: none; }
+
+#righe { grid-row: 3; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
+#righe p { max-width: 62ch; overflow-wrap: anywhere; }
+#righe p:first-child { margin-top: auto; }
+#righe .tu { color: #fff; }
+#righe .tu::before { content: "Tu"; }
+#righe .claude::before { content: "Claude"; color: var(--viola); }
+#righe .voce::before { content: "Voce"; }
+#righe p::before { display: block; font-size: 12px; color: var(--arancio); }
+#righe .voce { color: #aaa; }
+#righe .parziale { color: #999; }
+
+#azioni { grid-row: 4; display: grid; }
+#azioni button { margin: 0 18px 12px; padding: 22px; border: 0; border-radius: 18px; background: #2a2a2a; color: #fff; font: 600 17px/1.2 -apple-system, system-ui, sans-serif; touch-action: none; -webkit-touch-callout: none; }
+#azioni #nuova { padding: 16px; }
+#parla.premuto { background: var(--arancio) !important; color: #000 !important; }
+#comandi { grid-row: 5; display: flex; justify-content: center; gap: 26px; padding: 12px 16px 16px; border-top: 1px solid var(--riga); }
+#comandi button { display: grid; justify-items: center; gap: 5px; min-width: 76px; border: 0; background: none; color: #ddd; font: 12px/1.2 -apple-system, system-ui, sans-serif; }
+#comandi svg { width: 58px; height: 58px; padding: 16px; border-radius: 50%; background: #1f1f1f; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#comandi .taglio { display: none; }
+#comandi button[aria-pressed=true] svg { background: #fff; color: #000; }
+#comandi button[aria-pressed=true] .taglio { display: block; }
+#chiudi svg { background: #e5342b; color: #fff; }
+
+#inizio { grid-row: 1 / -1; grid-column: 1; display: grid; align-content: center; justify-items: center; gap: 22px; padding: 28px; text-align: center; background: #000; z-index: 2; }
+#inizio p { color: #bbb; max-width: 34ch; white-space: pre-line; }
+#chiama { border: 0; border-radius: 999px; background: var(--arancio); color: #000; font: 600 20px/1 -apple-system, system-ui, sans-serif; padding: 20px 34px; }
+[hidden] { display: none !important; }
+body[data-stato=chiamata] #inizio { display: none; }
+body:not([data-stato=chiamata]) :is(#mac, #righe, #testa, #azioni, #comandi) { visibility: hidden; }
+body.senza-schermo #mac { display: none; }
+
+/* Sideways the Mac takes the whole phone; words and buttons lie over it and step aside after a few seconds. */
+@media (orientation: landscape) {
+  body { display: block; position: relative; padding: 0; }
+  #mac { position: absolute; inset: 0; aspect-ratio: auto; }
+  #inizio { position: absolute; inset: 0; }
+  #testa { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.66); border-radius: 999px; padding: 6px 14px; font-size: 13px; }
+  #righe { position: absolute; left: max(16px, env(safe-area-inset-left)); right: 210px; bottom: max(12px, env(safe-area-inset-bottom)); max-height: 34%; padding: 0; pointer-events: none; font-size: 15px; overflow: hidden; }
+  #righe p { background: rgba(0,0,0,.72); border-radius: 12px; padding: 8px 12px; width: fit-content; }
+  #righe p:nth-last-child(n+3) { display: none; }
+  #comandi { position: absolute; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); border: 0; padding: 0; gap: 12px; }
+  #comandi button { min-width: 0; }
+  #comandi span { display: none; }
+  #comandi svg { width: 48px; height: 48px; padding: 13px; background: rgba(40,40,40,.8); }
+  #azioni { position: absolute; left: 50%; transform: translateX(-50%); bottom: max(12px, env(safe-area-inset-bottom)); gap: 8px; }
+  #azioni button { margin: 0; padding: 18px 26px; background: rgba(40,40,40,.92); }
+  body.quieta:not(.senza-schermo) :is(#testa, #righe, #comandi) { opacity: 0; pointer-events: none; transition: opacity .4s; }
+  body.senza-schermo #righe { inset: 60px 24px 90px; max-height: none; }
+}

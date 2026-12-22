@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="format-detection" content="telephone=no">
+<title>Voce</title>
+<link rel="icon" href="/voce.png">
+<link rel="apple-touch-icon" href="/voce.png">
+<link rel="stylesheet" href="/phone.css">
+<script src="/phone.js" defer></script>
+</head>
+<body data-stato="attesa">
+<section id="mac" aria-label="Schermo del Mac">
+  <canvas id="quadro" width="16" height="10"></canvas>
+  <p id="velo"></p>
+</section>
+<section id="righe" aria-live="polite"></section>
+<header id="testa"><span id="punto"></span><span id="etichetta">Un momento…</span></header>
+<section id="inizio">
+  <img src="/voce.png" alt="" width="96" height="96">
+  <p id="messaggio"></p>
+  <button id="chiama" type="button" hidden>Chiama il Mac</button>
+</section>
+<section id="azioni">
+  <button id="nuova" type="button" hidden>Apri una nuova sessione di Claude</button>
+  <button id="parla" type="button" hidden>Tieni premuto e parla</button>
+</section>
+<nav id="comandi">
+  <button id="muto" type="button" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-5a3.5 3.5 0 0 0-7 0v5A3.5 3.5 0 0 0 12 15Zm6-3.5a6 6 0 0 1-12 0M12 17.5V21"/><path class="taglio" d="M4 4l16 16"/></svg><span>Muto</span></button>
+  <button id="vista" type="button" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 5h18v11H3zM8 20h8"/><path class="taglio" d="M4 3l16 16"/></svg><span>Schermo</span></button>
+  <button id="chiudi" type="button"><svg viewBox="0 0 24 24"><path d="M3 14c5-4.5 13-4.5 18 0l-2 3-4-1.5v-2.5a12 12 0 0 0-6 0v2.5L5 17z"/></svg><span>Riaggancia</span></button>
+</nav>
+</body>
+</html>

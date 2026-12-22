@@ -2,6 +2,7 @@ import Foundation
 
 struct Connection {
     static let home = URL(string: "http://127.0.0.1:18770/")!
+    static let ears = URL(string: "http://127.0.0.1:8771/")!
     static func trusted(_ url: URL?) -> Bool {
         guard let url else { return false }
         return url.scheme == "http" && url.host == "127.0.0.1" && url.port == 18770
@@ -16,7 +17,9 @@ struct Connection {
     // Another app is capturing the microphone: treat it as a call and stay out of it.
     private(set) var busy = false
     private(set) var insisted = false
-    var blocked: Bool { busy && !insisted }
+    // On a phone call this Mac's microphone is not used, so nobody else's call is in the way.
+    var phone = false
+    var blocked: Bool { busy && !insisted && !phone }
     var canStart: Bool { reachable && pageReady && earsReady && wantsMic && !blocked }
 
     mutating func microphone(inUse: Bool) -> Bool {

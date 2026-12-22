@@ -240,3 +240,135 @@ precondition(Session(["stato": "ascolta", "da": 90]).caption == nil && Session([
 precondition(Session(["stato": "ascolta", "segue": true]).caption == "Ti seguo")
 precondition(Session.time(89) == "89 s" && Session.time(100) == "2 min" && Session.short("una frase molto lunga", 10) == "una frase…")
 print("OK: what Claude is doing, and where the voice can go")
+
+// A phone's call. Requests: one reading only, or none.
+func head(_ lines: String...) -> PhoneRequest? { PhoneRequest(Data(lines.joined(separator: "\r\n").utf8)) }
+let page = head("GET /?x=1 HTTP/1.1", "Host: mac.example.ts.net:18772", "Cookie:  a=1; __Host-voce=abc ", "X: 1", "X: 2")!
+precondition(page.method == "GET" && page.path == "/" && page.headers["cookie"] == "a=1; __Host-voce=abc")
+for bad in ["GET / HTTP/1.0", "PUT / HTTP/1.1", "GET http://a/ HTTP/1.1", "GET /  HTTP/1.1", "GET /", ""] { precondition(head(bad) == nil) }
+for twice in ["Host", "Origin", "Cookie", "Content-Length", "Tailscale-User-Login"] {
+    precondition(head("GET / HTTP/1.1", twice + ": 1", twice.lowercased() + ": 2") == nil)
+}
+precondition(head("GET / HTTP/1.1", "Host : a") == nil && head("GET / HTTP/1.1", ": a") == nil && head("GET / HTTP/1.1", "no colon") == nil)
+precondition(head("GET / HTTP/1.1", "A: b\nHost: c") == nil)
+// The gate: nothing configured lets nobody in; then account, address, page and secret, each on its own.
+precondition(!PhoneGate().expected(head("GET / HTTP/1.1", "Host: ", "Tailscale-User-Login: ")!))
+let gate = PhoneGate(origin: "https://mac.example.ts.net:18772", login: "owner@example.com", phones: [PhoneGate.digest("abc")])
+precondition(!gate.expected(page) && gate.paired(page) && !gate.samePage(page))
+let visit = head("GET / HTTP/1.1", "Host: mac.example.ts.net:18772", "Tailscale-User-Login: owner@example.com", "Origin: https://mac.example.ts.net:18772")!
+precondition(gate.expected(visit) && gate.samePage(visit) && !gate.paired(visit))
+precondition(!gate.paired(head("GET / HTTP/1.1", "Cookie: __Host-voce=abcd; x__Host-voce=abc")!))
+precondition(PhoneGate.secret().count == 64 && PhoneGate.secret(bytes: 16).count == 32 && PhoneGate.secret() != PhoneGate.secret())
+print("OK: phone requests and gate")
+
+// Tailscale: the page's address and its owner, or the reason why not.
+func tailnet(_ state: String, _ domains: String) -> Data {
+    Data("{\"BackendState\":\"\(state)\",\"CertDomains\":\(domains),\"Self\":{\"DNSName\":\"mac.example.ts.net.\",\"UserID\":7},\"User\":{\"7\":{\"LoginName\":\"owner@example.com\"},\"8\":{\"LoginName\":\"guest@example.com\"}}}".utf8)
+}
+precondition(try! Tailnet.parse(tailnet("Running", "[\"mac.example.ts.net\"]")) == Tailnet.Me(origin: "https://mac.example.ts.net:18772", login: "owner@example.com"))
+for (state, domains, why) in [("Stopped", "[\"a\"]", Tailnet.Problem.off), ("Running", "null", .noHTTPS)] {
+    do { _ = try Tailnet.parse(tailnet(state, domains)); preconditionFailure() } catch { precondition(error as? Tailnet.Problem == why) }
+}
+let serving = "{\"TCP\":{},\"Foreground\":{\"ab12\":{\"Web\":{\"mac.example.ts.net:18772\":{\"Handlers\":{\"/\":{\"Proxy\":\"http://127.0.0.1:18772\"}}}}}}}"
+precondition(Tailnet.served(Data(serving.utf8)) && !Tailnet.served(Data(serving.replacingOccurrences(of: "/127.0.0.1:18772", with: "/127.0.0.1:9000").utf8)))
+precondition(!Tailnet.served(Data("{}".utf8)) && !Tailnet.served(Data()))
+precondition(Phone.numbers(["eco": [-61, -40], "hz": 48000, "stato": "a\nb", "kb": "x"]) == "echo=-61/-40 quiet=- lost=- hz=48000 frames=- kb=- behind=- visible=-")
+// The way in ends with the app that holds it, and says so if it ends by itself.
+func way(_ command: String...) -> (task: Process, hold: Pipe) {
+    let task = Process(), hold = Pipe()
+    task.executableURL = URL(fileURLWithPath: "/bin/sh")
+    task.arguments = ["-c", Tailnet.hold, "voce"] + command
+    task.standardInput = hold
+    task.standardError = FileHandle.nullDevice
+    try! task.run()
+    return (task, hold)
+}
+func ends(_ task: Process, within seconds: Double) -> Bool {
+    let limit = Date().addingTimeInterval(seconds)
+    while task.isRunning && Date() < limit { usleep(10_000) }
+    return !task.isRunning
+}
+let held = way("/bin/sleep", "4242.5"), brief = way("/bin/sleep", "0.1")
+precondition(ends(brief.task, within: 2) && held.task.isRunning)
+try! held.hold.fileHandleForWriting.close()
+precondition(ends(held.task, within: 2))
+let left = Process(), found = Pipe()
+left.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+left.arguments = ["-f", "sleep 4242.5"]
+left.standardOutput = found
+try! left.run()
+left.waitUntilExit()
+precondition(left.terminationStatus == 1)
+// The port: when it is lost, the app hears at once, to close the way that leads there; and it can be taken back.
+let door = PhoneServer()
+var lost = 0
+func holds(_ server: PhoneServer) -> Bool {
+    let done = DispatchSemaphore(value: 0)
+    var ours = false
+    server.start(port: 18892) { ours = $0; done.signal() }
+    precondition(done.wait(timeout: .now() + 6) == .success)
+    return ours
+}
+door.onLost = { lost += 1 }
+precondition(holds(door) && holds(door) && lost == 0)
+door.queue.sync { door.changed(.failed(.posix(.ENETDOWN)), 18892) }
+precondition(lost == 1 && holds(door) && lost == 1)
+door.stop()
+let heir = PhoneServer()
+precondition(holds(heir))
+heir.stop()
+print("OK: Tailscale state, the way in ends with Voce or without its port, nothing but numbers in the log")
+
+// The line: a fast one earns bigger frames, a slow one fewer; nothing goes out while too much is on its way.
+var fast = PhoneLine(), slow = PhoneLine()
+var now = 0.0
+for n in UInt32(1)...300 { fast.sent(n, 60000, at: now); fast.received(n, at: now + 0.02); now += 0.033 }
+precondition(fast.speed > 2_000_000 && fast.bitrate == 10_000_000 && fast.free && fast.inFlight == 0)
+now = 0
+for n in UInt32(1)...100 {
+    var burst = 0
+    while slow.free { burst += 1; slow.sent(n * 100 + UInt32(burst), 12000, at: now) }
+    for k in 1...burst { now += 0.12; slow.received(n * 100 + UInt32(k), at: now) }          // 100 kB a second
+}
+precondition((80_000...125_000).contains(slow.speed) && slow.bitrate < 800_000 && slow.allowance < 80_000)
+slow.sent(1, 200_000, at: now)
+precondition(!slow.free)
+slow.received(99, at: now)          // a number never sent changes nothing
+precondition(!slow.free)
+if #available(macOS 13.0, *) {
+    precondition(PhoneScreen.fit((3024, 1964), 804) == (1280, 830) && PhoneScreen.fit((3024, 1964), 1700) == (1920, 1246))
+    precondition(PhoneScreen.fit((3024, 1964), 8000) == (3024, 1964) && PhoneScreen.fit((1440, 900), 2000) == (1440, 900))
+}
+print("OK: picture size and flow on fast and slow lines")
+
+// Sound from the phone: what a muted packet means, where a reply goes on, what is not a person.
+MainActor.assumeIsolated {
+    precondition(PhoneAudio.samples(Data([1, 0, 0, 0, 0x00, 0x40, 0x00, 0xC0])) == [0.5, -0.5])
+    precondition(PhoneAudio.samples(Data([1, 0, 0, 0])).count == 640)
+    precondition(PhoneAudio.samples(Data([1, 0, 0, 0, 0, 0, 1, 0])).allSatisfy { $0 > 0 })     // a quiet room, not a dead microphone
+    let reply = "Prima frase, detta tutta. Seconda frase: ancora in corso, con 2,5 milioni. Terza."
+    precondition(PhoneAudio.rest(of: reply, after: 0.5) == reply)
+    precondition(PhoneAudio.rest(of: reply, after: 3.5) == "Seconda frase: ancora in corso, con 2,5 milioni. Terza.")
+    precondition(PhoneAudio.rest(of: reply, after: 5.9) == "con 2,5 milioni. Terza.")
+    precondition(PhoneAudio.rest(of: reply, after: 60) == "con 2,5 milioni. Terza." && PhoneAudio.rest(of: "Sì.", after: 9) == "Sì.")
+    let phone = PhoneAudio(), loud = [Float](repeating: 0.05, count: 8000), faint = [Float](repeating: 0.004, count: 8000)
+    precondition(phone.accepts("Sì.", faint, over: true) && phone.accepts("Apri le note", faint, over: false))
+    precondition(!phone.accepts("Yeah.", loud, over: true) && !phone.accepts("Mm-hmm.", faint, over: false) && phone.accepts("Yeah.", loud, over: false))
+    // A reply in one piece, as a WAV file: a tenth of a second at 48 kHz becomes a tenth of a second at 24.
+    var wav = Data("RIFF".utf8) + Data([0xA4, 0x25, 0, 0]) + Data("WAVEfmt ".utf8) + Data([16, 0, 0, 0, 1, 0, 1, 0, 0x80, 0xBB, 0, 0, 0, 0x77, 1, 0, 2, 0, 16, 0])
+    wav += Data("data".utf8) + Data([0x80, 0x25, 0, 0]) + Data((0..<4800).flatMap { i -> [UInt8] in let v = Int16(8000 * sin(Double(i) / 20)); return [UInt8(truncatingIfNeeded: v), UInt8(truncatingIfNeeded: v >> 8)] })
+    precondition(abs(try! PhoneAudio.pcm(wav, "audio/wav").count - 4800) < 200)
+}
+// Steady noise from the first moment: without the floor a phrase starts and never ends.
+func phrases(_ floor: Bool) -> (Int, Bool) {
+    var ears = Detector(), under = Floor(), ended = 0
+    for i in 0..<500 {
+        let level: Float = (250..<300).contains(i) ? 0.1 : 0.01                 // a second of speech after five of noise
+        let frame = (0..<320).map { $0 % 2 == 0 ? level : -level }
+        under.hear(frame[...])
+        for event in ears.push(frame, output: false, floor: floor ? under.bar : 0) { if case .end = event { ended += 1 } }
+    }
+    return (ended, ears.speaking)
+}
+precondition(phrases(false) == (0, true) && phrases(true) == (1, false))
+print("OK: phone speech, resumed replies, phantom words, steady noise")

@@ -24,6 +24,10 @@ Between a phrase and the next the Claude session is idle, not stuck waiting: you
 
 [Build Voce.app](docs/MAC.md) · [See the latest changes](CHANGELOG.md)
 
+### From your phone
+
+Away from the desk, the same conversation works from an iPhone: a page in Safari with your voice, Claude's answer and the Mac's screen, over your own Tailscale network and nothing else. [Call your Mac from the phone](docs/PHONE.md)
+
 ## What we built
 
 The first version had **2,148 lines of runtime code, two MCP servers, two skills and four components**.

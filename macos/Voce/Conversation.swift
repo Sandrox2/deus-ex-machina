@@ -2,7 +2,8 @@ import Foundation
 import AVFoundation
 
 @MainActor final class Conversation {
-    let audio = Audio()
+    let audio: AudioPort
+    private let home: URL, ears: URL
     private let network: URLSession
     private var running = false
     private var poll: Task<Void, Never>?
@@ -35,7 +36,10 @@ import AVFoundation
     // Buffers keep arriving but every sample is zero: the input is dead even though the engine runs.
     private var deaf: Bool { Date().timeIntervalSince(lastSignal) > 6 }
 
-    init() {
+    init(audio: AudioPort? = nil, home: URL = Connection.home, ears: URL = Connection.ears) {
+        self.audio = audio ?? Audio()
+        self.home = home
+        self.ears = ears
         let c = URLSessionConfiguration.ephemeral
         c.connectionProxyDictionary = [:]
         c.urlCache = nil
@@ -82,14 +86,14 @@ import AVFoundation
                 detector.level = holding ? min(1, Double(rms) * 10) : 0
                 continue
             }
-            let events = detector.push(frame, output:audio.playing)
+            let events = detector.push(frame, output:audio.playing, floor:audio.floor)
             if detector.level > 0.000001 || audio.playing { lastSignal = Date() }
             for event in events {
                 switch event {
                 case .begin(let talking):
                     turn = UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()
                     interrupted = talking || Date() < echoUntil
-                    if talking { audio.silence() }
+                    if talking { audio.pause() }
                 case .partial(let samples):
                     if partial == nil && !interrupted && delivery == nil { prepare(samples, turn) }
                 case .pause(let samples):
@@ -155,8 +159,7 @@ import AVFoundation
     private func post(_ path: String, data: Data, voice: Bool = false) async throws -> [String:Any] {
         try Task.checkCancellation()
         guard running else { throw CancellationError() }
-        let base = voice ? Connection.home : URL(string:"http://127.0.0.1:8771/")!
-        var request = URLRequest(url:base.appendingPathComponent(path),timeoutInterval:15)
+        var request = URLRequest(url:(voice ? home : ears).appendingPathComponent(path),timeoutInterval:15)
         request.httpMethod = "POST"
         request.setValue("http://127.0.0.1:18770",forHTTPHeaderField:"Origin")
         request.httpBody = data
@@ -197,8 +200,12 @@ import AVFoundation
                                            data:samples.withUnsafeBytes { Data($0) })
                 guard before == halts else { return }   // stopped with Escape while it was being transcribed
                 if let warning = value["avviso"] as? String, !warning.isEmpty { onError?(warning) }
-                guard let text = value["testo"] as? String, !text.isEmpty else { onPartial?(""); return }
-                if overlap && Detector.echo(text, reply) { onPartial?(""); return }
+                guard let text = value["testo"] as? String, !text.isEmpty, !(overlap && Detector.echo(text, reply)),
+                      audio.accepts(text, samples, over: overlap) else {
+                    onPartial?("")
+                    if overlap { audio.again() }
+                    return
+                }
                 onLine?("Tu",text)
                 if let target = value["bersaglio"] as? String, !target.isEmpty { onTarget?(target) }
                 let packet = try JSONSerialization.data(withJSONObject:["testo":text])
@@ -235,7 +242,7 @@ import AVFoundation
     private func responses() async {
         while running && !Task.isCancelled {
             do {
-                let url = Connection.home.appendingPathComponent("risposta")
+                let url = home.appendingPathComponent("risposta")
                 let (data,reply) = try await network.data(from:url)
                 guard running, !Task.isCancelled else { return }
                 guard reply.url == url, (reply as? HTTPURLResponse)?.statusCode == 200,
@@ -245,9 +252,9 @@ import AVFoundation
                 guard let text = item["testo"] as? String, !text.isEmpty else { continue }
                 // Someone is talking: hold the answer for the next pause instead of dropping it unheard.
                 var waited = 0
-                while running && !Task.isCancelled && (talking || audio.settling) && waited < 300 {
+                while running && !Task.isCancelled && (talking || audio.settling || audio.playing) && waited < 300 {
                     try await Task.sleep(nanoseconds:50_000_000)
-                    waited += 1
+                    if !audio.away && !audio.playing { waited += 1 }
                 }
                 guard running, !Task.isCancelled else { return }
                 if talking || audio.settling { onLine?("Claude (non detta)",text); continue }

@@ -98,7 +98,35 @@ enum MicrophoneUse {
     }
 }
 
-@MainActor final class Audio {
+// Where a conversation listens and speaks: this Mac (Audio) or a phone on the line (PhoneAudio).
+@MainActor protocol AudioPort: AnyObject {
+    var onSamples: (([Float]) -> Void)? { get set }      // 16 kHz mono
+    var onOutput: ((Bool) -> Void)? { get set }
+    var onFailure: ((String) -> Void)? { get set }
+    var onChange: (() -> Void)? { get set }
+    var onDevice: ((String) -> Void)? { get set }
+    var playing: Bool { get }
+    var settling: Bool { get }
+    var away: Bool { get }                               // nobody can hear for a while: what there is to say waits
+    var lastFrame: Date { get }
+    var floor: Float { get }                             // quieter than this it is not speech, whatever the detector thinks
+    func start() throws
+    func stop()
+    func silence()
+    func speak(_ text: String)
+    func pause()        // something was heard over the reply: stop, but it may turn out not to be a person
+    func again()        // it was not: take the reply up again
+    func accepts(_ text: String, _ samples: [Float], over: Bool) -> Bool    // whether someone really said this
+}
+extension AudioPort {
+    var floor: Float { 0 }
+    var away: Bool { false }
+    func pause() { silence() }
+    func again() {}
+    func accepts(_ text: String, _ samples: [Float], over: Bool) -> Bool { true }
+}
+
+@MainActor final class Audio: AudioPort {
     private(set) var engine = AVAudioEngine()
     private(set) var player = AVAudioPlayerNode()
     let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
@@ -358,8 +386,8 @@ enum MicrophoneUse {
         }
     }
 
-    func request(_ path: String, _ text: String) throws -> URLRequest {
-        var req = URLRequest(url: Connection.home.appendingPathComponent(path), timeoutInterval: 12)
+    static func request(_ path: String, _ text: String, _ home: URL = Connection.home) throws -> URLRequest {
+        var req = URLRequest(url: home.appendingPathComponent(path), timeoutInterval: 12)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["testo": text])
@@ -391,7 +419,7 @@ enum MicrophoneUse {
     }
 
     func stream(_ text: String, _ id: Int) async throws {
-        let (bytes, response) = try await network.bytes(for: request("tts_flusso", text))
+        let (bytes, response) = try await network.bytes(for: Self.request("tts_flusso", text))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw AudioError.badResponse }
         var packet = [UInt8]()
         var count = 0
@@ -416,7 +444,7 @@ enum MicrophoneUse {
     }
 
     func whole(_ text: String, _ id: Int) async throws {
-        let (data, response) = try await network.data(for: request("tts", text))
+        let (data, response) = try await network.data(for: Self.request("tts", text))
         guard id == speakID, !Task.isCancelled else { return }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw AudioError.badResponse }
         let full = try AVAudioPlayer(data: data)

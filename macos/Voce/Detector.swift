@@ -38,10 +38,10 @@ struct Detector {
         }.prefix(5).count == 5
     }
 
-    mutating func push(_ frame: [Float], output: Bool) -> [Event] {
+    mutating func push(_ frame: [Float], output: Bool, floor: Float = 0) -> [Event] {
         let rms = sqrt(frame.reduce(Float.zero) { $0 + $1*$1 } / Float(frame.count))
         level = min(1, Double(rms) * 10)
-        let threshold = max(output ? 0.018 : 0.0045, noise * (speaking ? 1.9 : 3.4))
+        let threshold = max(output ? 0.018 : 0.0045, noise * (speaking ? 1.9 : 3.4), floor)
         if !speaking {
             head.append(contentsOf: frame)
             if head.count > 6400 { head.removeFirst(head.count - 6400) }

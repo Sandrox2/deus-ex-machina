@@ -13,6 +13,8 @@ on allTTYs()
     return found
 end allTTYs
 
+-- Arguments: the command to start, the driver's socket, --nuova. A locked Mac takes no keystrokes, so there is no
+-- Command-T: Voce then gives no socket, and the command starts in a window of its own.
 on run argv
     set launcher to quoted form of (item 1 of argv)
     if (count of argv) > 2 then set launcher to launcher & " " & quoted form of (item 3 of argv)
@@ -24,7 +26,7 @@ on run argv
             activate
             return
         end if
-        if (count of windows) is 0 then
+        if (count of windows) is 0 or item 2 of argv is "" then
             do script launcher
             activate
             return

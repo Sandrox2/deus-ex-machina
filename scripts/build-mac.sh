@@ -12,10 +12,11 @@ plutil -insert GitCommit -string "$revision" "$app/Contents/Info.plist"
 # Where this checkout lives on this Mac: the app starts the transcription service from here when no Claude
 # session has done it (dictation works without one). Written at build time, never committed.
 plutil -insert SourceRoot -string "$PWD" "$app/Contents/Info.plist"
-cp macos/Voce/Avvia-Claude.command macos/Voce/Terminal.applescript "$app/Contents/Resources/"
+cp macos/Voce/Avvia-Claude.command macos/Voce/Terminal.applescript macos/Voce/Phone/phone* "$app/Contents/Resources/"
 mkdir -p "$work/Voce.iconset"
 swift -module-cache-path "$PWD/build/Modules" scripts/icon.swift "$work/Voce.iconset"
 iconutil -c icns "$work/Voce.iconset" -o "$app/Contents/Resources/Voce.icns"
+cp "$work/Voce.iconset/icon_256x256.png" "$app/Contents/Resources/voce.png"
 /usr/bin/plutil -lint "$app/Contents/Info.plist"
 swiftc -O -target arm64-apple-macos12.0 -module-cache-path "$PWD/build/Modules" \
     macos/Voce/*.swift -o "$app/Contents/MacOS/Voce"

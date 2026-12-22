@@ -164,6 +164,8 @@ import ServiceManagement
     // the menu do.
     var launchWhenOffline = false
     let dictation = Dictation()
+    let phone = Phone()
+    var beforePhone = false          // whether this Mac was listening when the phone called
     var dictating: String?
     // The switch looks on only when it is asking for a conversation, not merely because the app is open.
     var conversing: Bool { state.wantsMic && (state.reachable || waitingForLaunch || launchWhenOffline) }
@@ -181,6 +183,9 @@ import ServiceManagement
     let sessionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let sessionMenu = NSMenu()
     let startup = NSMenuItem(title: "Nuova sessione di Claude a voce", action: #selector(startAssistant), keyEquivalent: "n")
+    let phoneItem = NSMenuItem(title: "Chiama dal telefono…", action: #selector(usePhone), keyEquivalent: "")
+    let awakeItem = NSMenuItem(title: "Resta sveglio per il telefono (a corrente)", action: #selector(toggleAwake), keyEquivalent: "")
+    let forgetItem = NSMenuItem(title: "Dimentica i telefoni abbinati", action: #selector(forgetPhones), keyEquivalent: "")
     let dictationItem = NSMenuItem(title: "Dettatura · tieni ⌃ o due tocchi", action: #selector(toggleDictation), keyEquivalent: "")
     let liveItem = NSMenuItem(title: "Scrivi mentre parlo", action: #selector(toggleLive), keyEquivalent: "")
     let loginItem = NSMenuItem(title: "Apri Voce all’avvio del Mac", action: #selector(toggleLogin), keyEquivalent: "")
@@ -260,6 +265,9 @@ import ServiceManagement
         startup.target = self
         startup.toolTip = "Apre Claude Code in una scheda nuova di Terminale e ci porta la voce, anche se un’altra sessione la tiene."
         menu.addItem(startup)
+        phoneItem.target = self
+        phoneItem.toolTip = "Parla con Claude dal telefono, anche fuori casa, e vedi lo schermo del Mac. Passa solo dalla tua rete Tailscale."
+        menu.addItem(phoneItem)
         anywayItem.target = self
         anywayItem.isHidden = true
         menu.addItem(anywayItem)
@@ -290,6 +298,11 @@ import ServiceManagement
         settings.addItem(languageRow)
         loginItem.target = self
         settings.addItem(loginItem)
+        awakeItem.target = self
+        awakeItem.toolTip = "In stop il Mac non può rispondere al telefono. Lo schermo si spegne comunque; a batteria o a coperchio chiuso va in stop."
+        settings.addItem(awakeItem)
+        forgetItem.target = self
+        settings.addItem(forgetItem)
         add(settings, "Mostra / nascondi capsula", #selector(toggleCapsule))
         settings.addItem(.separator())
         add(settings, "Prova audio", #selector(testVoice))
@@ -308,6 +321,19 @@ import ServiceManagement
         // The same menu with a right click on the capsule.
         capsule.contentView?.menu = menu
         setUpDictation()
+        phone.onCall = { [weak self] in self?.phoneCalled() }
+        phone.onEnd = { [weak self] in self?.phoneLeft() }
+        phone.onChange = { [weak self] in self?.render() }
+        phone.onNew = { [weak self] in self?.startAssistant() }
+        phone.onMute = { [weak self] in self?.conversation?.pushToTalk = $0 }
+        phone.onHold = { [weak self] in
+            switch $0 {
+            case .press: self?.conversation?.press()
+            case .send: self?.conversation?.release()
+            case .drop: self?.conversation?.drop()
+            }
+        }
+        phone.open()
         render()
         check()
         let tick = Timer(timeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in self?.check() } }
@@ -336,9 +362,13 @@ import ServiceManagement
         UserDefaults.standard.set(!capsule.isVisible, forKey: "hideCapsule")
     }
     @objc func quit() { NSApp.terminate(nil) }
-    @objc func sleeping() { requestMic(false) }
+    @objc func sleeping() { phone.hangUp("Il Mac va in stop."); requestMic(false) }
     // The switch: capsule, menu, window and Control-Option-Space. Voice only: listening and speech.
-    @objc func toggleMic() { requestMic(!conversing) }
+    @objc func toggleMic() {
+        guard phone.calling else { return requestMic(!conversing) }
+        beforePhone = false                 // switched off here: it does not come back on by itself after the call
+        phone.hangUp()
+    }
 
     // Dictation: the key held alone, while no conversation is listening. `defaults write com.lemons.voce dictationKey`
     // takes leftControl (default), rightControl, rightOption, leftOption, rightCommand, leftCommand, fn or none.
@@ -370,7 +400,7 @@ import ServiceManagement
             self?.render()
         }
         dictation.onKept = { [weak self] in self?.capsule.caption($0, final: true, accent: true) }
-        dictation.conversing = { [weak self] in self?.conversation != nil }
+        dictation.conversing = { [weak self] in self?.conversation != nil && self?.phone.calling == false }
         dictation.onTalk = { [weak self] event, tap in
             guard let self, let conversation = self.conversation else { return }
             let was = self.talk.on
@@ -418,6 +448,32 @@ import ServiceManagement
         notice = Self.stopped
         render()
     }
+    // MARK: a call from the phone. Its microphone and loudspeaker take the place of this Mac's, whose own microphone is
+    // closed meanwhile; what was on before comes back when the phone hangs up.
+    @objc func usePhone() { if phone.calling { phone.hangUp() } else { phone.pair() } }
+    @objc func forgetPhones() { phone.forget(); render() }
+    @objc func toggleAwake() { phone.reachable.toggle(); render() }
+    func phoneCalled() {
+        beforePhone = conversing
+        state.phone = true
+        dropConversation()
+        capsule.caption("Chiamata dal telefono", final: true, accent: true)
+        if state.reachable || waitingForLaunch { requestMic(true) } else { startAssistant() }
+    }
+    func phoneLeft() {
+        state.phone = false
+        dropConversation()
+        capsule.caption("Chiamata finita", final: true, accent: true)
+        requestMic(beforePhone && state.reachable)
+    }
+    func dropConversation() {
+        conversation?.stop()
+        conversation = nil
+        activation += 1
+        applied = false
+        activity = "off"
+        amplitude = 0
+    }
     @objc func listenAnyway() {
         guard state.wantsMic && state.blocked else { return }
         Trace.write("listening during a call on request")
@@ -456,15 +512,16 @@ import ServiceManagement
             return
         }
         Task { @MainActor in
-            let granted = await AVCaptureDevice.requestAccess(for: .audio)
+            let granted = phone.calling ? true : await AVCaptureDevice.requestAccess(for: .audio)
             guard ticket == activation && state.canStart else { return }
             guard granted else { fail("Consenti il microfono a Voce in Impostazioni di Sistema."); return }
-            let c = Conversation()
+            let c = Conversation(audio: phone.audio)
             conversation = c
-            c.pushToTalk = talk.on
+            c.pushToTalk = phone.calling ? phone.muted : talk.on
             c.onState = { [weak self] name, level in
                 guard let self, self.activation == ticket else { return }
                 self.amplitude = level
+                self.phone.show(self.label, name, level, stuck: self.stuck)
                 if name != self.activity {
                     if name == "deaf" { Trace.write("no signal: every sample is zero") }
                     self.activity = name
@@ -479,10 +536,11 @@ import ServiceManagement
             }
             c.onLine = { [weak self] who, text in
                 self?.history.line(who,text)
+                self?.phone.line(who,text)
                 if who == "Tu" { self?.handsBack(); self?.capsule.caption(text, final: true) }
             }
-            c.onPartial = { [weak self] in self?.capsule.caption($0, final: false) }
-            c.onTarget = { [weak self] in self?.capsule.caption("▸ " + $0, final: true, accent: true) }
+            c.onPartial = { [weak self] in self?.capsule.caption($0, final: false); self?.phone.partial($0) }
+            c.onTarget = { [weak self] in self?.capsule.caption("▸ " + $0, final: true, accent: true); self?.phone.partial("▸ " + $0) }
             c.onDevice = { [weak self] in self?.capsule.caption($0, final: true) }
             c.onError = { [weak self] message in
                 Trace.write("notice: " + message)
@@ -566,6 +624,9 @@ import ServiceManagement
             if changed && handover && !claude.name.isEmpty {
                 capsule.caption("Voce in «\(Session.short(claude.name, 30))»", final: true, accent: true)
             }
+            // Whoever is on the phone called this Mac, not one session: the call goes on with the next one, also with
+            // one that came up later than expected.
+            if online && phone.calling && !state.wantsMic { state.requestMic(true) }
             if online {
                 if waitingForLaunch || notice == Self.useSession { notice = nil; waitingForLaunch = false }
                 launchAfter = .distantPast
@@ -575,7 +636,7 @@ import ServiceManagement
                     if queuedAt == nil { queuedAt = Date() }
                 } else { queuedAt = nil }
                 stale = queuedAt.map { Date().timeIntervalSince($0) > 5 } ?? false
-                if let c = conversation {
+                if let c = conversation, !phone.calling {      // a phone on the move has its own patience
                     let quiet = Date().timeIntervalSince(c.audio.lastFrame)
                     if quiet > 4 {
                         healthySince = nil
@@ -596,6 +657,7 @@ import ServiceManagement
                 launch()
             }
             syncMic()
+            phone.tick()
             render()
         }
     }
@@ -649,7 +711,7 @@ import ServiceManagement
         let task = Process()
         task.executableURL = URL(fileURLWithPath:"/usr/bin/osascript")
         // --nuova: the launcher starts Claude even while another session holds the voice.
-        task.arguments = [script, command, NSHomeDirectory() + "/.cua-driver/mani.sock"] + (fresh ? ["--nuova"] : [])
+        task.arguments = [script, command, Phone.macLocked ? "" : NSHomeDirectory() + "/.cua-driver/mani.sock"] + (fresh ? ["--nuova"] : [])
         task.terminationHandler = { process in
             if process.terminationStatus != 0 {
                 DispatchQueue.main.async { [weak self] in
@@ -688,12 +750,13 @@ import ServiceManagement
         switch activity {
         case "input": return "Ti ascolto"
         case "output": return "Claude parla"
-        case "ready": return claude.caption ?? (talk.on ? "Tieni ⌃ per parlare" : "In ascolto")
+        case "ready": return claude.caption ?? (talk.on && !phone.calling ? "Tieni ⌃ per parlare" : "In ascolto")
         case "deaf": return "Non ti sento"
         case "switch": return "Cambio audio…"
         default: return "Avvio microfono…"
         }
     }
+    var stuck: Bool { stale || claude.silent || (!state.reachable && !waitingForLaunch && !launchWhenOffline) }
     private var previousStatus = ""
     func render() {
         // Only state transitions, no transcripts, identifiers, audio or credentials.
@@ -716,9 +779,14 @@ import ServiceManagement
         infoItem.title = label
         sessionItem.isHidden = !state.reachable || claude.name.isEmpty
         sessionItem.title = "Sessione: " + Session.short(claude.name, 34)
+        phone.show(label, activity, amplitude, stuck: stuck)
+        phoneItem.title = phone.calling ? "Riaggancia il telefono" : "Chiama dal telefono…"
+        forgetItem.isHidden = !phone.paired
+        awakeItem.isHidden = !phone.paired
+        awakeItem.state = phone.reachable ? .on : .off
         micItem.title = conversing ? "Spegni Voce" : "Accendi Voce"
         talkItem.state = talk.on ? .on : .off
-        talkItem.isEnabled = conversation != nil
+        talkItem.isEnabled = conversation != nil && !phone.calling
         handsItem.state = handsOn ? .on : .off
         dictationItem.state = dictation.enabled ? .on : .off
         liveItem.state = dictation.writesLive() ? .on : .off
@@ -743,7 +811,11 @@ import ServiceManagement
         return true
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); requestMic(false) }  // hands stay as the menu left them
+    func applicationWillTerminate(_ n: Notification) {
+        timer?.invalidate()
+        if phone.calling { phone.hangUp("Voce è stata chiusa sul Mac."); usleep(150_000) }      // time for the phone to be told
+        requestMic(false)                   // hands stay as the menu left them
+    }
 }
 
 let app = NSApplication.shared
