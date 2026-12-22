@@ -45,8 +45,10 @@ final class InputConverter {
 
 // Technical trace only: formats, device changes and error codes. Never transcripts, text or audio.
 enum Trace {
-    static let file = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Caches/com.lemons.voce/audio.log")
+    // The tests, which are not an app, keep their lines out of the app's log.
+    static let file = Bundle.main.bundleIdentifier == nil
+        ? FileManager.default.temporaryDirectory.appendingPathComponent("voce-tests.log")
+        : FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/com.lemons.voce/audio.log")
     static func write(_ line: String) {
         let stamp = ISO8601DateFormatter().string(from: Date())
         guard let data = (stamp + " " + line + "\n").data(using: .utf8) else { return }

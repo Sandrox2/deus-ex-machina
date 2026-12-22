@@ -21,9 +21,9 @@ Tap **Chiama il Mac** on your iPhone and you are in the same conversation you wo
 
 It is small, it is in [`ios`](../ios), and you build it yourself: there is no copy to download.
 
-1. Install Xcode from the App Store, open it once and let it add iOS. In *Settings › Apple Accounts* sign in with your Apple account, then *Manage Certificates… › + › Apple Development*.
-2. Pair the iPhone with Xcode (*Window › Devices*) and switch on *Developer Mode* on it (*Settings › Privacy & Security*).
-3. Run `scripts/release-iphone.sh`. The first time, iOS asks to trust the developer, which is you, in *Settings › General › VPN & Device Management*.
+1. Install Xcode from the App Store and open it once. The iOS platform it offers to download, 9 GB, is only the simulator: you can do without. In *Settings › Apple Accounts* sign in with your Apple account, and open the account there so that Xcode reads its team.
+2. Connect the iPhone with a cable, unlock it and tap *Trust*. Switch on *Developer Mode* on it (*Settings › Privacy & Security*): it restarts.
+3. Run `scripts/release-iphone.sh`. The first time, iOS does not open the app until you trust its developer, which is you: *Settings › General › VPN & Device Management*, then your Apple account, with the phone online.
 
 There is no need to choose a team in the project: the script passes yours, and nothing of it ends up in the repository. If Apple says that the app's identifier belongs to somebody else, take one of your own and always use the same: `BUNDLE=com.example.voce scripts/release-iphone.sh`.
 

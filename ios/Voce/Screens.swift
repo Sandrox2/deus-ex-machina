@@ -87,12 +87,13 @@ struct InCall: View {
     let mute: (Bool) -> Void, look: () -> Void
     @GestureState private var pressed = false
     @Environment(\.scenePhase) private var phase
+    private var closed: Bool { face.muted && !face.holding }
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 9) {
-                Circle().fill(["input", "ready"].contains(face.activity) ? Color.mine : face.activity == "output" ? .claude : .gray)
+                Circle().fill(face.activity == "output" ? Color.claude : !closed && ["input", "ready"].contains(face.activity) ? .mine : .gray)
                     .frame(width: 10, height: 10).scaleEffect(1 + face.level * 1.2)
-                Text(face.deaf ? "Riapro il microfono del telefono…" : face.muted && face.label == "In ascolto" ? "Muto" : face.label)
+                Text(face.deaf ? "Riapro il microfono del telefono…" : closed && face.label == "In ascolto" ? "Muto" : face.label)
             }
             .font(.subheadline).padding(.vertical, 12)
             ScrollView { Said(rows: face.rows, partial: face.partial) }.defaultScrollAnchor(.bottom)
