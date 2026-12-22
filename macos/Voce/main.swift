@@ -186,6 +186,8 @@ import ServiceManagement
     let awakeItem = NSMenuItem(title: "Resta sveglio per il telefono (a corrente)", action: #selector(toggleAwake), keyEquivalent: "")
     let behindItem = NSMenuItem(title: "Blocca il Mac quando lascio Sill da fuori casa", action: #selector(toggleBehind), keyEquivalent: "")
     let capsuleItem = NSMenuItem(title: "Mostra la capsula quando serve", action: #selector(toggleCapsule), keyEquivalent: "")
+    let phoneApp = PhoneApp()
+    let renewItem = NSMenuItem(title: "App del telefono", action: #selector(renewPhoneApp), keyEquivalent: "")
     let forgetItem = NSMenuItem(title: "Dimentica i telefoni abbinati", action: #selector(forgetPhones), keyEquivalent: "")
     let dictationItem = NSMenuItem(title: "Dettatura · tieni ⌃ o due tocchi", action: #selector(toggleDictation), keyEquivalent: "")
     let liveItem = NSMenuItem(title: "Scrivi mentre parlo", action: #selector(toggleLive), keyEquivalent: "")
@@ -305,6 +307,11 @@ import ServiceManagement
         behindItem.target = self
         behindItem.toolTip = "Mezzo minuto dopo, e mai durante una chiamata. Il blocco di Sill va lasciato spento: delle chiamate non sa niente."
         settings.addItem(behindItem)
+        renewItem.target = self
+        renewItem.toolTip = "Con un account Apple gratuito iOS la apre per sette giorni. Voce la rinnova da sola una volta al giorno, se il telefono è sul Wi-Fi del Mac o attaccato. Un clic lo fa adesso."
+        settings.addItem(renewItem)
+        phoneApp.changed = { [weak self] in self?.render() }
+        phoneApp.tell = { [weak self] in self?.capsule.caption($0, final: true, accent: true, seconds: 6) }
         forgetItem.target = self
         settings.addItem(forgetItem)
         capsuleItem.target = self
@@ -674,9 +681,11 @@ import ServiceManagement
             }
             syncMic()
             phone.tick()
+            phoneApp.tick(free: conversation == nil && !state.wantsMic && !phone.calling && dictating == nil && !LockScreen.now().locked)
             render()
         }
     }
+    @objc func renewPhoneApp() { phoneApp.now() }
 
     // Always a fresh Claude Code tab that opens voice. If another session holds it, voce_apri there takes it over
     // and the microphone stays on through the handover.
@@ -811,6 +820,9 @@ import ServiceManagement
         phone.show(label, tint(activity), amplitude, working: working, stuck: stuck)
         phoneItem.title = phone.calling ? "Riaggancia il telefono" : "Chiama dal telefono…"
         forgetItem.isHidden = !phone.paired
+        renewItem.isHidden = phoneApp.until == nil
+        renewItem.title = phoneApp.title
+        renewItem.isEnabled = !phoneApp.running
         awakeItem.isHidden = !phone.paired
         awakeItem.state = phone.reachable ? .on : .off
         capsuleItem.state = capsule.banned ? .off : .on

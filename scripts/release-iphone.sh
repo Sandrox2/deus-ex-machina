@@ -1,21 +1,27 @@
 #!/bin/bash
 # Builds the iPhone app and puts it on your iPhone, by cable or over the same Wi-Fi. Needs Xcode (not the iOS simulator it
 # offers to download), an Apple account signed in there (Settings > Apple Accounts) and the phone paired with it. With a
-# free account iOS stops opening the app after seven days: run this again, nothing has to be paired or typed a second time.
+# free account iOS stops opening the app after seven days, unless it gets a new permit: Voce on the Mac does that by itself.
 #   scripts/release-iphone.sh            build and install
+#   scripts/release-iphone.sh renew      only a new permit for the app that is on the phone, which can stay locked
 #   scripts/release-iphone.sh check      only compile, without account or phone
 #   TEAM=… PHONE=… BUNDLE=…              when there is more than one of them, or the app's name is already taken
+# Ends with 3 if the phone is not near, 4 if the Mac is locked, 5 if the Apple account has to be signed in again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # The Command Line Tools may stay the ones in use for everything else.
 if ! xcodebuild -version > /dev/null 2>&1; then export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer; fi
 xcodebuild -version > /dev/null 2>&1 || { echo "Xcode is missing: install it from the App Store. If it is not in Applications: sudo xcode-select -s <path to Xcode.app>"; exit 1; }
 bundle="${BUNDLE:-com.lemons.voce.iphone}"
-build() { xcodebuild -quiet -project ios/Voce.xcodeproj -scheme Voce -derivedDataPath build/iphone "$@" PRODUCT_BUNDLE_IDENTIFIER="$bundle" build; }
+# Fifteen minutes at most: a build that hangs would keep Voce from ever trying again.
+build() { perl -e 'alarm 900; exec @ARGV' xcodebuild -quiet -project ios/Voce.xcodeproj -scheme Voce -derivedDataPath build/iphone "$@" PRODUCT_BUNDLE_IDENTIFIER="$bundle" build; }
 if [[ "${1:-}" == check ]]; then
   build -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
   echo "It compiles."; exit 0
 fi
+# Asked for a permit behind a locked screen, Xcode 27 forgets the Apple account.
+unlocked() { [[ "$(ioreg -n Root -d1)" != *'"CGSSessionScreenIsLocked"=Yes'* ]] || { echo "The Mac is locked: unlock it first."; exit 4; }; }
+unlocked
 
 # The team is that of the account signed in to Xcode, or of its certificate. It stays out of the repository.
 teams() { python3 - <<'P'
@@ -45,10 +51,18 @@ P
 }
 team="${TEAM:-$(teams)}"
 [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "Which team? Sign in to Xcode > Settings > Apple Accounts and open the account there once. With more than one: TEAM=<id>. Found: ${team:-none}"; exit 1; }
-devices="$(mktemp)"; trap 'rm -f "$devices"' EXIT
+work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+devices="$work/devices"
 xcrun devicectl list devices --json-output "$devices" > /dev/null
 phone="${PHONE:-$(phones "$devices")}"
 [[ -n "$phone" && "$phone" != *$'\n'* ]] || { echo "Which iPhone? Connect it with a cable, unlock it and tap Trust, or PHONE=<udid>. Found: ${phone:-none}"; exit 1; }
+near() { python3 - "$devices" "$phone" <<'P'
+import json, sys
+ours = [d for d in json.load(open(sys.argv[1]))["result"]["devices"] if sys.argv[2] in json.dumps(d)]
+sys.exit(not any(d.get("connectionProperties", {}).get("transportType") for d in ours))
+P
+}
+near || { echo "The iPhone is not here: same Wi-Fi as the Mac, or a cable."; exit 3; }
 
 # Xcode signs again with the permit it has, even if it ends tomorrow. Put aside, it asks for a new one.
 expiry() { security cms -D -i "$1" 2>/dev/null | plutil -extract "$2" raw - 2>/dev/null || true; }
@@ -56,7 +70,37 @@ mkdir -p build/old-permits
 for permit in ~/Library/Developer/Xcode/UserData/"Provisioning Profiles"/*.mobileprovision; do
   if [[ -f "$permit" && "$(expiry "$permit" Entitlements.application-identifier)" == "$team.$bundle" ]]; then mv "$permit" build/old-permits/; fi
 done
-build -destination "id=$phone" -allowProvisioningUpdates -allowProvisioningDeviceRegistration DEVELOPMENT_TEAM="$team"
 app=build/iphone/Build/Products/Release-iphoneos/Voce.app
-xcrun devicectl device install app --device "$phone" "$app"
-echo "Voce is on the iPhone. It opens until $(expiry "$app/embedded.mobileprovision" ExpirationDate)."
+new="$app/embedded.mobileprovision"
+if ! build -destination "id=$phone" -allowProvisioningUpdates -allowProvisioningDeviceRegistration DEVELOPMENT_TEAM="$team" 2>&1 | tee "$work/build"; then
+  if grep -qiE "No Accounts?|session has expired|Xcode-Username|Unable to log in|sign in" "$work/build"; then
+    echo "Apple wants the account again: Xcode > Settings > Apple Accounts."; exit 5
+  fi
+  exit 1
+fi
+codesign -d --extract-certificates="$work/signer" "$app" 2> /dev/null
+signer="$(shasum "$work/signer0" | cut -d' ' -f1)"
+
+# iOS opens an app if any permit on the phone names whoever signed it. So for an app signed by the same certificate a new
+# permit is enough: it takes a second, over Wi-Fi too, and the app is not touched. The older ones go once it is there.
+permits() { xcrun devicectl device profile list --device "$phone" --type provisioning --timeout 60 --json-output "$work/permits" > /dev/null; }
+if [[ "${1:-}" == renew && "$signer" == "$(defaults read com.lemons.voce phoneAppSigner 2> /dev/null)" ]]; then
+  xcrun devicectl device profile install --device "$phone" --timeout 60 "$new" > /dev/null
+  permits
+  python3 - "$work/permits" "$(expiry "$new" UUID)" > "$work/old" <<'P'
+import json, sys
+permits = json.load(open(sys.argv[1]))["result"]["provisioningProfiles"]
+new = next((p for p in permits if p["uuid"].lower() == sys.argv[2].lower()), None) or sys.exit("The phone does not have the new permit.")
+whose = lambda p: (p["teamIdentifier"], p["appIdentifier"])
+print("\n".join(p["uuid"] for p in permits if whose(p) == whose(new) and p is not new))
+P
+  while read -r old; do
+    if [[ -n "$old" ]]; then xcrun devicectl device profile remove --device "$phone" --timeout 60 "$old" > /dev/null || true; fi
+  done < "$work/old"
+else
+  xcrun devicectl device install app --device "$phone" "$app"
+fi
+# Voce on the Mac reads when to do it again.
+defaults write com.lemons.voce phoneAppSigner "$signer"
+defaults write com.lemons.voce phoneAppUntil -date "$(expiry "$new" ExpirationDate)"
+echo "Voce is on the iPhone. It opens until $(expiry "$new" ExpirationDate)."

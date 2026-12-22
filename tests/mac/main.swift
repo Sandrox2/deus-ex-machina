@@ -785,6 +785,20 @@ do {
     precondition(!due(1200, watched: true, locked: true) && !due(1201, watched: true) && due(1240))      // opened from Sill
 }
 print("OK: a Mac used from away is locked behind whoever leaves it, never in a call")
+// The app on the phone gets a new permit once a day, when it can; the user hears of it only when there is something to do.
+var renewal = Renewal()
+let noon = Date(timeIntervalSince1970: 1_800_000_000), hour = 3600.0, sevenDays = noon + 7 * 24 * hour
+precondition(!renewal.due(until: nil, free: true, now: noon) && !renewal.due(until: sevenDays, free: true, now: noon + 23 * hour))
+precondition(!renewal.due(until: sevenDays, free: false, now: noon + 25 * hour) && renewal.due(until: sevenDays, free: true, now: noon + 25 * hour))
+precondition(renewal.ended(.away, until: sevenDays, now: noon + 25 * hour) == nil)
+precondition(!renewal.due(until: sevenDays, free: true, now: noon + 25 * hour + 599) && renewal.due(until: sevenDays, free: true, now: noon + 25 * hour + 601))
+precondition(renewal.ended(.failed, until: sevenDays, now: noon + 26 * hour) == nil && !renewal.due(until: sevenDays, free: true, now: noon + 27 * hour))
+precondition(renewal.due(until: sevenDays, free: true, now: noon + 33 * hour))
+precondition(renewal.ended(.away, until: sevenDays, now: noon + 130 * hour)!.contains("Wi-Fi") && renewal.ended(.away, until: sevenDays, now: noon + 131 * hour) == nil)
+precondition(renewal.ended(.away, until: sevenDays, now: noon + 170 * hour)!.contains("è scaduta") && !renewal.due(until: sevenDays, free: true, now: noon + 40 * 24 * hour))
+var signedOut = Renewal()
+precondition(signedOut.ended(.account, until: sevenDays, now: noon)!.contains("Xcode") && signedOut.ended(.done, until: sevenDays, now: noon + 48 * hour) == nil)
+print("OK: the permit of the app on the phone, every day and quietly")
 // Steady noise from the first moment: without the floor a phrase starts and never ends.
 func phrases(_ floor: Bool) -> (Int, Bool) {
     var ears = Detector(), under = Floor(), ended = 0
