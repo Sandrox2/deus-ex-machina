@@ -10,7 +10,7 @@ Tap **Chiama il Mac** on your iPhone and you are in the same conversation you wo
 | A locked Mac | One tap and Face ID [unlock it](#unlocking-the-mac-with-face-id) | It stays locked |
 | One tap away | Its icon, the Action button, Siri | A bookmark |
 
-> **Status.** The app has been used on an iPhone with iOS 27, on Wi-Fi and on the cellular network: pairing, speaking over Claude, *Muto* with the button, the locked screen, and a change of network in the middle of a call, after which the line came back by itself in five seconds. With nobody speaking, the microphone heard the phone's own voice at about −90 dB, so Claude never mistook it for yours. Still tried on a Mac only, with simulated phones: the page in Safari, street noise, Siri or an alarm during a call. Earphones have not been tried: see [what to look at](#if-something-sounds-wrong).
+> **Status.** The app has been used on an iPhone with iOS 27, on Wi-Fi and on the cellular network: pairing, speaking over Claude, *Muto* with the button, the locked phone, a locked Mac opened with Face ID (also with its display off) and locked again by hanging up, a new session opened from the phone, the Mac's screen in Sill on the cellular network with the call going on behind it, and a change of network in the middle of a call, after which the line came back by itself in five seconds. With nobody speaking, the microphone heard the phone's own voice at about −90 dB, so Claude never mistook it for yours. Still tried on a Mac only, with simulated phones: the page in Safari, street noise, Siri or an alarm during a call. Earphones have not been tried: see [what to look at](#if-something-sounds-wrong).
 
 ## What you need
 
@@ -44,8 +44,8 @@ The first time, Tailscale requests an HTTPS certificate for this Mac. Certificat
 |---|---|
 | Speak, or speak over Claude | As in front of the Mac: a phrase ends with a short silence, and your voice stops the answer. |
 | **Muto** | The microphone sends nothing. **Tieni premuto e parla** appears: only what you say while holding it is heard. Good for noisy places. The app keeps this mute to itself, so iOS's own panel does not show it. The one in the panel works too. |
-| Two soft notes now and then (app) | Claude is working, or the Mac is opening a session: the line is fine. They stop when it speaks or listens. |
-| **Vedi il Mac** (app) | Opens Sill, which has its own app on the Mac and its own pairing: a phone paired with it holds the Mac's keyboard and pointer. The way back is the call at the top of the phone's screen. |
+| Two soft notes now and then (app) | Claude is working, or the Mac is opening a session: the line is fine. They stop when it speaks or listens. A Claude session opened before Voce was updated does not say when it works: reconnect *voce* from its `/mcp`, or open a new one. |
+| **Vedi il Mac** (app) | Opens Sill, which has its own app on the Mac and its own pairing: a phone paired with it holds the Mac's keyboard and pointer. The way back is the call at the top of the phone's screen. Away from home it needs *Remote access* in Sill's settings on the Mac. If *Lock this Mac when the last device leaves* is on there, going back to the call counts as leaving: half a minute later the Mac locks, and **Sblocca il Mac** opens it again. |
 | **Sblocca il Mac** (app) | Appears when the Mac is locked: [see below](#unlocking-the-mac-with-face-id). |
 | **Schermo** (page) | Shows or hides the Mac's screen. Hidden, it uses no data. Pinch or tap twice to enlarge: the Mac sends more detail for the part you are reading. Turn the phone sideways for the whole width. |
 | **Apri una nuova sessione di Claude** | Appears when nobody is going to answer: no session has voice, or the one that has it ended its turn without listening. Not while Claude is working. |
