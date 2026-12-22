@@ -38,7 +38,8 @@ def find(x, key):
         for v in x.values(): yield from find(v, key)
     elif isinstance(x, list):
         for v in x: yield from find(v, key)
-phones = [d for d in json.load(open(sys.argv[1]))["result"]["devices"] if "iPhone" in " ".join(find(d, "productType")) + " ".join(find(d, "deviceType"))]
+phones = [d for d in json.load(open(sys.argv[1]))["result"]["devices"] if "simulated" not in find(d, "reality")
+          and "iPhone" in " ".join(find(d, "productType")) + " ".join(find(d, "deviceType"))]
 print("\n".join(sorted({next(find(d, "udid"), "") for d in phones})))
 P
 }

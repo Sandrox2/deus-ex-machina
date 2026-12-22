@@ -523,7 +523,7 @@ import ServiceManagement
             c.onState = { [weak self] name, level in
                 guard let self, self.activation == ticket else { return }
                 self.amplitude = level
-                self.phone.show(self.label, self.tint(name), level, stuck: self.stuck)
+                self.phone.show(self.label, self.tint(name), level, working: self.working, stuck: self.stuck)
                 if name != self.activity {
                     if name == "deaf" { Trace.write("no signal: every sample is zero") }
                     self.activity = name
@@ -710,16 +710,23 @@ import ServiceManagement
         guard let command = Bundle.main.path(forResource: "Avvia-Claude", ofType: "command"),
               let script = Bundle.main.path(forResource: "Terminal", ofType: "applescript")
         else { launchError(); return }
-        let task = Process()
+        openTab(script, command, fresh, attempt, again: phone.calling)
+    }
+    private func openTab(_ script: String, _ command: String, _ fresh: Bool, _ attempt: Int, again: Bool) {
+        let task = Process(), trouble = Pipe()
         task.executableURL = URL(fileURLWithPath:"/usr/bin/osascript")
         // --nuova: the launcher starts Claude even while another session holds the voice.
         task.arguments = [script, command, Phone.macLocked ? "" : NSHomeDirectory() + "/.cua-driver/mani.sock"] + (fresh ? ["--nuova"] : [])
+        task.standardError = trouble
         task.terminationHandler = { process in
-            if process.terminationStatus != 0 {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.launchAttempt == attempt else { return }
-                    self.launchError(force: fresh)
-                }
+            guard process.terminationStatus != 0 else { return }
+            let why = String(decoding: trouble.fileHandleForReading.availableData, as: UTF8.self).components(separatedBy: "error: ").last ?? ""
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.launchAttempt == attempt else { return }
+                Trace.write("no new Terminal tab: " + why.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
+                // A window that changed under its hands: whoever calls from the phone cannot see it, nor try again.
+                if again { return self.openTab(script, command, fresh, attempt, again: false) }
+                self.launchError(force: fresh)
             }
         }
         do { try task.run() } catch { launchError(force: fresh) }
@@ -762,6 +769,7 @@ import ServiceManagement
     func tint(_ activity: String) -> String {
         ["Claude lavora", "Claude occupato"].contains(label) ? "output" : label == "Claude non ascolta" ? "off" : activity
     }
+    var working: Bool { waitingForLaunch || ["Claude lavora", "Claude occupato"].contains(label) }
     var stuck: Bool { stale || claude.silent || (!state.reachable && !waitingForLaunch && !launchWhenOffline) }
     private var previousStatus = ""
     func render() {
@@ -785,7 +793,7 @@ import ServiceManagement
         infoItem.title = label
         sessionItem.isHidden = !state.reachable || claude.name.isEmpty
         sessionItem.title = "Sessione: " + Session.short(claude.name, 34)
-        phone.show(label, tint(activity), amplitude, stuck: stuck)
+        phone.show(label, tint(activity), amplitude, working: working, stuck: stuck)
         phoneItem.title = phone.calling ? "Riaggancia il telefono" : "Chiama dal telefono…"
         forgetItem.isHidden = !phone.paired
         awakeItem.isHidden = !phone.paired

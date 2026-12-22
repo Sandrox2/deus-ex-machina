@@ -22,6 +22,7 @@ import Foundation
     var onConnected: (() -> Void)?
     var onEnd: ((String) -> Void)?               // why, when it was not this phone's choice
     var onSilence: (() -> Void)?                 // the microphone gives nothing
+    var onHear: (() -> Void)?                    // it is wanted now: iOS itself may be keeping it shut
     var onGoodbye: ((@escaping @Sendable () async -> Void) -> Void)?       // may outlive the call
     var watched: () -> Bool = { true }
 
@@ -113,6 +114,7 @@ import Foundation
             if !face.connected { face.connected = true; onConnected?() }
         case "stato":
             face.stuck = o["nuova"] as? Bool ?? false
+            sound.working(o["lavora"] as? Bool ?? false)
             show(o["testo"] as? String ?? "", o["v"] as? String ?? "", o["livello"] as? Double ?? 0)
         case "riga":
             // A line that comes back brings the last ones again.
@@ -148,6 +150,7 @@ import Foundation
 
     // Muted, nothing is sent. For a noisy place there is the big button: only what is said while it is held counts.
     func mute(_ on: Bool) {
+        if !on { onHear?() }
         guard on != face.muted else { return }
         face.muted = on
         if !on { release() }
@@ -156,6 +159,7 @@ import Foundation
     }
     func press() {
         guard face.muted, !face.holding, let line, line.open else { return }
+        onHear?()
         face.holding = true
         sound.hold(true)
         line.tell(["t": "premi"])

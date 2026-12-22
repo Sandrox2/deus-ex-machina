@@ -439,11 +439,14 @@ final class PhonePanel: NSWindow {
 
     // MARK: what the page shows
 
-    // `stuck`: nobody is going to answer; the page offers a new session.
-    func show(_ label: String, _ activity: String, _ level: Double, stuck: Bool) {
+    // `working`: an answer is on its way, and the app says so with a sound. `stuck`: nobody is going to answer; there is a
+    // button for a new session.
+    func show(_ label: String, _ activity: String, _ level: Double, working: Bool, stuck: Bool) {
         guard calling else { return }
-        let next: [String: Any] = ["t": "stato", "testo": label, "v": activity, "livello": (level * 100).rounded() / 100, "nuova": stuck]
-        let same = status["testo"] as? String == label && status["v"] as? String == activity && status["nuova"] as? Bool == stuck
+        let next: [String: Any] = ["t": "stato", "testo": label, "v": activity, "livello": (level * 100).rounded() / 100,
+                                   "lavora": working, "nuova": stuck]
+        let same = status["testo"] as? String == label && status["v"] as? String == activity
+            && status["lavora"] as? Bool == working && status["nuova"] as? Bool == stuck
         guard !same || Date().timeIntervalSince(statusAt) > 0.12 && status["livello"] as? Double != next["livello"] as? Double else { return }
         status = next
         statusAt = Date()

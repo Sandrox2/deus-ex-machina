@@ -79,6 +79,7 @@ import UIKit
         do { try device.prepare() } catch { return message = "iOS non dà il microfono (\((error as NSError).code)). Riprova." }
         next.onConnected = { [telephone] in telephone.connected() }
         next.onSilence = { device.revive() }
+        next.onHear = { [telephone] in telephone.hear() }
         next.onEnd = { [weak self] in self?.ended($0) }
         next.onGoodbye = { [weak self] in self?.finish($0) }
         next.watched = { UIApplication.shared.applicationState == .active }
@@ -112,8 +113,7 @@ import UIKit
         if extra != .invalid { UIApplication.shared.endBackgroundTask(extra) }
         extra = .invalid
     }
-    // Through iOS, so that the panel of the call shows the same.
-    func mute(_ on: Bool) { telephone.mute(on) }
+    func mute(_ on: Bool) { call?.mute(on) }
 
     // Sill shows the Mac and lets it be touched; the call goes on behind it.
     func look() {

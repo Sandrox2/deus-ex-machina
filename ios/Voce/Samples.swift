@@ -45,6 +45,17 @@ final class Mouth: @unchecked Sendable {
     private let open = Atomic<Bool>(false), loud = Atomic<Float>(0)
     private var flowing = false, over = false
     private var id: UInt32 = 0, need = 0.12, tail = 0
+    // In a call, silence sounds like a line that has dropped: while Claude works there are two soft notes now and then.
+    var working = false { didSet { if working != oldValue { waited = 0 } } }
+    private var waited = 0                       // in ticks
+    private let note = Atomic<Int>(-1)           // how far the loudspeaker is in the notes, less than zero for none
+    private let notes: [Float] = (0..<10800).map { i in
+        func one(_ hz: Double, _ start: Double) -> Double {
+            let t = Double(i) / 24000 - start
+            return t < 0 ? 0 : sin(2 * .pi * hz * t) * min(1, t / 0.008) * exp(-t / 0.055)
+        }
+        return Float(0.06 * (one(523, 0) + one(659, 0.13)))
+    }
 
     func play(_ id: UInt32, _ pcm: Data) {
         turn(to: id)
@@ -70,6 +81,7 @@ final class Mouth: @unchecked Sendable {
     }
     // Every 20 ms.
     func tick() {
+        remind()
         let ready = ring.count
         if !flowing, ready > 0, over || Double(ready) >= need * Self.format.sampleRate {
             flowing = true; speaking = true
@@ -85,6 +97,12 @@ final class Mouth: @unchecked Sendable {
         hush()
         finished?(id)
     }
+    // After a second and a half, then every three seconds; in a long job every ten.
+    private func remind() {
+        guard working, !speaking else { return }
+        waited += 1
+        if waited >= 75, (waited - 75) % (waited < 1500 ? 150 : 500) == 0 { note.store(0, ordering: .releasing) }
+    }
     // How loud it was since the last time somebody asked.
     func loudness() -> Float { loud.exchange(0, ordering: .relaxed) }
 
@@ -95,6 +113,11 @@ final class Mouth: @unchecked Sendable {
         for i in 0..<n { sum += out[i] * out[i] }
         for i in n..<out.count { out[i] = 0 }
         loud.store(max(loud.load(ordering: .relaxed), (sum / Float(max(1, out.count))).squareRoot()), ordering: .relaxed)
+        let at = note.load(ordering: .acquiring)
+        guard at >= 0 else { return }
+        let end = min(at + out.count, notes.count)
+        for i in at..<end { out[i - at] += notes[i] }
+        note.store(end < notes.count ? end : -1, ordering: .releasing)
     }
 }
 

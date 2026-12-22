@@ -10,6 +10,7 @@ import AVFAudio
     var onEnd: (() -> Void)?                     // hung up from the system
     private let provider: CXProvider, control = CXCallController()
     private var id: UUID?
+    private var silenced = false, ours = false   // muted by iOS; being opened again from here
 
     override init() {
         let c = CXProviderConfiguration()
@@ -25,6 +26,7 @@ import AVFAudio
     func start() async -> Bool {
         let id = UUID()
         self.id = id
+        (silenced, ours) = (false, false)
         // Told again before every call, with the sound already prepared: otherwise iOS 27 can leave a call silent
         // (Apple's advice, developer.apple.com/forums/thread/852293).
         provider.configuration = provider.configuration
@@ -45,10 +47,13 @@ import AVFAudio
         return true
     }
     func connected() { if let id { provider.reportOutgoingCall(with: id, connectedAt: nil) } }
-    func mute(_ on: Bool) {
-        guard let id else { onMute?(on); return }
-        control.request(CXTransaction(action: CXSetMutedCallAction(call: id, muted: on))) { [weak self] error in
-            if error != nil { DispatchQueue.main.async { MainActor.assumeIsolated { self?.onMute?(on) } } }
+    // A call that iOS holds muted, from its own panel or with a press on the AirPods, gives everybody zeros. The app's own
+    // mute is another thing and iOS is not told of it: told, it gave zeros also while the big button was held.
+    func hear() {
+        guard let id, silenced, !ours else { return }
+        ours = true
+        control.request(CXTransaction(action: CXSetMutedCallAction(call: id, muted: false))) { [weak self] error in
+            if error != nil { DispatchQueue.main.async { MainActor.assumeIsolated { self?.ours = false } } }
         }
     }
     // Hung up here, or by the Mac.
@@ -65,7 +70,10 @@ import AVFAudio
         action.fulfill()
     }
     nonisolated func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
-        MainActor.assumeIsolated { onMute?(action.isMuted) }
+        MainActor.assumeIsolated {
+            silenced = action.isMuted
+            if ours { ours = false } else { onMute?(action.isMuted) }
+        }
         action.fulfill()
     }
     nonisolated func provider(_ provider: CXProvider, perform action: CXEndCallAction) {

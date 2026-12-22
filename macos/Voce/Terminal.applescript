@@ -3,7 +3,11 @@ on allTTYs()
     set found to {}
     tell application "Terminal"
         repeat with w in windows
-            set devices to tty of every tab of w
+            -- The settings and the inspector are windows too, without tabs.
+            set devices to {}
+            try
+                set devices to tty of every tab of w
+            end try
             repeat with device in devices
                 set t to contents of device
                 if t is not "" and t is not in found then set end of found to t
@@ -26,16 +30,22 @@ on run argv
             activate
             return
         end if
-        if (count of windows) is 0 or item 2 of argv is "" then
+        if (count of my allTTYs()) is 0 or item 2 of argv is "" then
             do script launcher
             activate
             return
         end if
         activate
-        set win to front window
-        set winID to id of win
+        -- The first window with tabs, which may be behind the settings.
+        repeat with w in windows
+            try
+                set activeTTY to tty of selected tab of w
+                set winID to id of w
+                exit repeat
+            end try
+        end repeat
+        if id of front window is not winID then set index of window id winID to 1
         set previousTTYs to my allTTYs()
-        set activeTTY to tty of selected tab of win
     end tell
     set params to "{\"app\":\"com.apple.Terminal\",\"window_id\":" & winID & ",\"session\":\"voce-launch\",\"delivery_mode\":\"foreground\",\"steps\":[{\"hotkey\":{\"keys\":[\"cmd\",\"t\"]}}]}"
     set useDriver to false

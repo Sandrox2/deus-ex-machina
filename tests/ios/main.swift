@@ -224,6 +224,17 @@ func units() {
     for _ in 0..<45 { mouth.play(11, pcm) }
     mouth.play(12, pcm); mouth.end(12); heard = []; turn(50)
     check(ends.last == 12 && abs(heard.filter { $0 != 0 }.count - 12000) < 60, "silent after a full loudspeaker")
+    // While Claude works: silence at first, then notes now and then, which are not a reply and leave one as it is.
+    mouth.working = true; _ = mouth.loudness(); heard = []; turn(74)
+    check(Ear.level(heard) == 0, "a short wait has no notes")
+    turn(26)
+    check((0.02...0.12).contains(heard.max()!) && !mouth.speaking && mouth.loudness() == 0, "the notes are soft and are not a reply: \(heard.max()!)")
+    heard = []; turn(100)
+    check(Ear.level(heard) == 0, "silence between the notes")
+    heard = []; turn(50)
+    check(Ear.level(heard) > 0, "the notes come back")
+    mouth.working = false; heard = []; turn(200)
+    check(Ear.level(heard) == 0, "no notes once Claude has finished")
     // Echo at a tenth of the reply: untouched until a reply has cut itself, then turned down; a person over it is not.
     let ear = Ear()
     ear.rate(48000)
@@ -267,6 +278,8 @@ func silence() async {
     await sees(nil, .init(repeating: true, count: 14), "no microphone")
     await sees(0, [false, false, true, false], "only zeros")
     await sees(0.0001, [false, false, false, false], "a quiet room")
+    sound.mute(true)
+    await sees(0, [false, false, false, false], "muted")
     sound.stop()
     print("OK: iPhone app: a dead microphone is noticed, a quiet room is not one")
 }

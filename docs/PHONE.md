@@ -9,7 +9,7 @@ Tap **Chiama il Mac** on your iPhone and you are in the same conversation you wo
 | The Mac's screen | **Vedi il Mac** opens [Sill](https://github.com/Saffsanity/sill), a separate app that also lets you touch and type; the voice goes on behind it | On the page, sharp enough to read, to look at only |
 | One tap away | Its icon, the Action button, Siri | A bookmark |
 
-> **Status.** Tested on a Mac only: the page in Chrome and in WebKit, the app's own line, call and sound, and simulated phones (echo, street noise, dropped lines). What takes a real iPhone, such as its echo cancellation, the system call and the locked screen, has not been measured yet: see [what to look at](#if-something-sounds-wrong).
+> **Status.** The app has been used on an iPhone with iOS 27, on Wi-Fi and on the cellular network: pairing, speaking over Claude, *Muto* with the button, the locked screen, and a change of network in the middle of a call, after which the line came back by itself in five seconds. With nobody speaking, the microphone heard the phone's own voice at about −90 dB, so Claude never mistook it for yours. Still tried on a Mac only, with simulated phones: the page in Safari, street noise, Siri or an alarm during a call. Earphones have not been tried: see [what to look at](#if-something-sounds-wrong).
 
 ## What you need
 
@@ -42,7 +42,8 @@ The first time, Tailscale requests an HTTPS certificate for this Mac. Certificat
 | | |
 |---|---|
 | Speak, or speak over Claude | As in front of the Mac: a phrase ends with a short silence, and your voice stops the answer. |
-| **Muto** | The microphone sends nothing. **Tieni premuto e parla** appears: only what you say while holding it is heard. Good for noisy places. |
+| **Muto** | The microphone sends nothing. **Tieni premuto e parla** appears: only what you say while holding it is heard. Good for noisy places. The app keeps this mute to itself, so iOS's own panel does not show it. The one in the panel works too. |
+| Two soft notes now and then (app) | Claude is working, or the Mac is opening a session: the line is fine. They stop when it speaks or listens. |
 | **Vedi il Mac** (app) | Opens Sill, which has its own app on the Mac and its own pairing: a phone paired with it holds the Mac's keyboard and pointer. The way back is the call at the top of the phone's screen. |
 | **Schermo** (page) | Shows or hides the Mac's screen. Hidden, it uses no data. Pinch or tap twice to enlarge: the Mac sends more detail for the part you are reading. Turn the phone sideways for the whole width. |
 | **Apri una nuova sessione di Claude** | Appears when nobody is going to answer: no session has voice, the one that has it ended its turn without listening, or it has been busy for a while. |

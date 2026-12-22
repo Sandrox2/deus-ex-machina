@@ -38,7 +38,7 @@ final class Sound: @unchecked Sendable {
     func use(_ next: Line?) {
         queue.async { [self] in
             line = next
-            if next == nil { mouth.hush() }
+            if next == nil { mouth.hush(); mouth.working = false }
         }
     }
     func rate(_ hz: Double) { queue.async { [self] in ear.rate(hz) } }
@@ -52,6 +52,7 @@ final class Sound: @unchecked Sendable {
     func end(_ id: UInt32, from: Line) { queue.async { [self] in if line === from { mouth.end(id) } } }
     func hush(from: Line) { queue.async { [self] in if line === from { mouth.hush() } } }
     func wary() { queue.async { [self] in ear.wary() } }
+    func working(_ on: Bool) { queue.async { [self] in mouth.working = on } }
 
     // Muted, nothing that is heard leaves the phone, except what is said while the big button is held.
     func mute(_ on: Bool) { queue.async { [self] in muted = on } }
@@ -89,7 +90,7 @@ final class Sound: @unchecked Sendable {
 
     // How loud the microphone was while Claude spoke and while it did not, and how many milliseconds of it are missing:
     // numbers only, to judge a call afterwards. The second value says that the microphone has to be opened again: it has
-    // given nothing at all, or only zeros for a while, which iOS can do without telling.
+    // given nothing at all, or only zeros for a while, which iOS can do without telling. Muted, zeros are right.
     func figures() async -> (report: [String: Any], silent: Bool) {
         await withCheckedContinuation { done in
             queue.async { [self] in
@@ -97,7 +98,7 @@ final class Sound: @unchecked Sendable {
                 var report: [String: Any] = ["persi": max(0, Int(passed) - packets * 40)]
                 report["eco"] = echo.figures
                 report["fondo"] = quiet.figures
-                empty = packets > 0 && max(echo.peak, quiet.peak) == 0 ? empty + 1 : 0
+                empty = packets > 0 && max(echo.peak, quiet.peak) == 0 && !muted ? empty + 1 : 0
                 let silent = packets == 0 || empty == 3 || empty == 12
                 echo = Meter(); quiet = Meter(); packets = 0; since = .now()
                 done.resume(returning: (report, silent))

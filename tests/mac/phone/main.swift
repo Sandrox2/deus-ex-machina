@@ -52,7 +52,7 @@ func say(_ words: String) { print(String(format: "%6.2f ", Date().timeIntervalSi
         c.onState = { [weak self] name, level in
             guard let self else { return }
             if name != self.activity { self.activity = name; say("state " + name) }
-            self.phone.show(["ready": "In ascolto", "input": "Ti ascolto", "output": "Claude parla"][name] ?? name, name, level, stuck: self.stuck)
+            self.phone.show(["ready": "In ascolto", "input": "Ti ascolto", "output": "Claude parla"][name] ?? name, name, level, working: false, stuck: self.stuck)
         }
         c.onLine = { [weak self] who, text in say("\(who): \(text)"); self?.phone.line(who, text) }
         c.onPartial = { [weak self] in self?.phone.partial($0) }
