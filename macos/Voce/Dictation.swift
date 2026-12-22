@@ -441,6 +441,10 @@ enum Paste {
 // Parakeet without a Claude session: the app starts the ears itself, the same process voce_apri starts.
 enum Ears {
     private static var tried = Date.distantPast
+    // An app is not started from a shell: where the tools are has to be said.
+    static var environment: [String: String] {
+        ProcessInfo.processInfo.environment.merging(["PATH": NSHomeDirectory() + "/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"]) { $1 }
+    }
 
     static func start() {
         guard Date().timeIntervalSince(tried) > 30,
@@ -455,8 +459,6 @@ enum Ears {
         task.executableURL = URL(fileURLWithPath: uv)
         task.arguments = ["run", "--quiet", "--script", folder + "/voce_stt.py"]
         task.currentDirectoryURL = URL(fileURLWithPath: folder)
-        var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         task.environment = environment
         task.standardInput = FileHandle.nullDevice
         let log = root + "/data/voce_stt.log"

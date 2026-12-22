@@ -257,6 +257,9 @@ final class Box: Spot {
     static var made = 0
     let pid: pid_t, window: Int, readable: Bool, clears: Bool, x: Int
     var head: [Letter], chosen = [Letter](), tail: [Letter], harmed = ""        // harmed: the user's, and gone
+    var back: () -> Bool = { false }            // the keyboard again, if the user is still in this window
+    func regain(after ours: String, clicked: CGPoint) -> Bool { readable && back() }
+    var isEmpty: Bool { readable && letters.isEmpty }
     init(_ pid: pid_t, _ head: String = "", _ tail: String = "", window: Int = 0, readable: Bool = true, clears: Bool = true) {
         Self.made += 1
         x = Self.made
@@ -320,7 +323,9 @@ final class Box: Spot {
 }
 @MainActor final class Desk {
     let live = Live(network: .shared)       // it asks the network nothing here
-    var front: Box?, now = Date(timeIntervalSince1970: 0), pasted = "", waits = true
+    var near: Box?              // the field that has lost the keyboard to nobody, in the window in front
+    var front: Box? { didSet { near = nil } }
+    var now = Date(timeIntervalSince1970: 0), pasted = "", waits = true
     init(_ first: Box?) {
         front = first
         live.focus = { [unowned self] in front }
@@ -333,6 +338,11 @@ final class Box: Spot {
     private func does(_ way: Passage.Way, _ act: Live.Act, _ app: () -> Void) { live.leaving(way) { waits }; app(); live.moved(act) }
     func click(_ box: Box?) { does(.click(CGPoint(x: box?.x ?? 0, y: 0)), .click) { front = box } }
     func press(_ app: () -> Void = {}) { does(.click(CGPoint(x: -1, y: 0)), .click, app) }      // a button in the same window
+    func nowhere(_ app: @escaping () -> Void = {}) {        // a button that takes the keyboard away, or an empty part of the page
+        guard let box = front, box.readable else { return }
+        press { [unowned self] in app(); front = nil; near = box }
+        box.back = { [unowned self] in MainActor.assumeIsolated { if near === box { front = box }; return front === box } }
+    }
     func shortcut(_ box: Box?) { does(.shortcut, .click) { front = box } }
     func type(_ key: Character, to next: Box? = nil) {
         does(.key, key.isWhitespace ? .blank : .letter) { if let next { front = next } else { front?.typed(key) } }
@@ -375,6 +385,24 @@ final class Box: Spot {
     mail = Box(2); desk = Desk(mail); desk.say("Ci vediamo"); desk.press { precondition(mail.text == "Ci vediamo"); mail.head = [] }
     desk.now += 1; desk.say("Ci vediamo domani")
     precondition(desk.release("Ci vediamo domani. ") == .written && mail.text == "domani. ")
+    // Also when the button takes the keyboard with it: at the release the words go on in that box. Not if the user has left it.
+    for how in 0..<4 {
+        mail = Box(2, "Ciao, "); desk = Desk(mail); desk.say("Ci vediamo"); desk.nowhere { if how == 0 { mail.head = [] } }
+        desk.now += 1; desk.say("Ci vediamo domani")
+        if how == 2 { desk.live.drop(erase: true); precondition(mail.text == "Ciao, "); continue }
+        if how == 3 { mail.back = { false } }
+        precondition(desk.release("Ci vediamo domani. ") == (how == 3 ? .history : .written) && desk.pasted == (how == 3 ? "Ci vediamo domani. " : ""))
+        precondition(mail.text == ["domani. ", "Ciao, Ci vediamo domani. ", "", "Ciao, Ci vediamo"][how], mail.text)
+    }
+    // Nor is what was sent with a button written again where the user goes next. What was not, goes with them.
+    for (sent, lost) in [(true, true), (true, false), (false, true)] {
+        mail = Box(2); let next = Box(3); desk = Desk(mail); desk.say("Ci vediamo")
+        let app = { if sent { mail.head = [] } }
+        if lost { desk.nowhere(app) } else { desk.press(app) }
+        desk.now += 1; if !lost { desk.say("Ci vediamo domani") }
+        desk.click(next); desk.now += 1; desk.say("Ci vediamo domani")
+        precondition(desk.release("Ci vediamo domani. ") == .written && next.text == (sent ? "domani. " : "Ci vediamo domani. ") && mail.text.isEmpty, "\(sent) \(lost): \(next.text)")
+    }
     // Another conversation in the same box, chosen from a list: the words are taken back before, and written there.
     mail = Box(2); desk = Desk(mail); desk.say("Ci vediamo"); desk.click(nil); precondition(mail.text.isEmpty)
     desk.front = mail; desk.now += 1; desk.say("Ci vediamo domani")
@@ -489,7 +517,8 @@ final class Box: Spot {
         desk = Desk(boxes[random(5)])
         for step in 0..<random(30) {
             let next = random(5) == 0 ? nil : boxes[random(5)]
-            switch random(6) {
+            switch random(7) {
+            case 6: desk.nowhere()
             // A click inside a field that cannot be read may have moved the cursor: what is written there stays (above).
             case 0: if next == nil || next !== desk.front || next!.readable { desk.click(next) }
             case 1: desk.shortcut(next)
@@ -498,8 +527,9 @@ final class Box: Spot {
             }
             if random(3) == 0 { desk.now += 1 }
         }
-        let whole = spoken.isEmpty ? "" : spoken.joined(separator: " ") + ". ", here = desk.front
+        let whole = spoken.isEmpty ? "" : spoken.joined(separator: " ") + ". "
         _ = desk.release(whole)
+        let here = desk.front
         let elsewhere = boxes.filter { $0 !== here }.map(\.added).joined()
         let mine = (here?.added ?? "") + desk.pasted
         precondition(mine == whole || mine == " " + whole, "«\(mine)» instead of «\(whole)»")
@@ -515,8 +545,9 @@ final class Box: Spot {
         var whole: String { (0..<said).map { "p\($0)" }.joined(separator: " ") + String(repeating: "x", count: said == 0 ? 0 : fixes) }
         desk = Desk(boxes[random(6)])
         for _ in 0..<random(24) {
-            let next = random(5) == 0 ? nil : boxes[random(6)], what = random(12)
+            let next = random(5) == 0 ? nil : boxes[random(6)], what = random(13)
             switch what {
+            case 12: desk.nowhere()
             case 0: desk.waits = random(4) > 0; desk.click(next); desk.waits = true
             case 1: desk.shortcut(next)
             case 2: desk.swipe(next)
@@ -529,8 +560,8 @@ final class Box: Spot {
             if random(3) == 0 { desk.now += 1 }
             story.append("\(what) \(boxes.firstIndex { $0 === desk.front }.map(String.init) ?? "-") \(boxes.map(\.text))")
         }
-        let here = desk.front, chosen = String((here?.chosen ?? []).filter { $0.whose != .ours }.map(\.c)), cut = here?.chosen.contains { $0.whose == .ours } == true
-        let outcome = desk.release(said == 0 ? "" : whole + ". ")
+        let there = (desk.front ?? desk.near)?.chosen ?? [], chosen = String(there.filter { $0.whose != .ours }.map(\.c)), cut = there.contains { $0.whose == .ours }
+        let outcome = desk.release(said == 0 ? "" : whole + ". "), here = desk.front
         story.append("\(outcome) \(boxes.map(\.text)) \(desk.pasted)")
         func hold(_ it: Bool, _ what: String) { precondition(it, "\(what), run \(run):\n" + story.joined(separator: "\n")) }
         for box in boxes { hold(box.harmed.isEmpty || box === here && box.harmed == chosen, "the user's text is gone") }
@@ -754,6 +785,29 @@ do {
     precondition(!due(1200, watched: true, locked: true) && !due(1201, watched: true) && due(1240))      // opened from Sill
 }
 print("OK: a Mac used from away is locked behind whoever leaves it, never in a call")
+// The app on the phone gets a new permit once a day, when it can; the user hears of it only when there is something to do.
+var renewal = Renewal()
+let noon = Date(timeIntervalSince1970: 1_800_000_000), hour = 3600.0, sevenDays = noon + 7 * 24 * hour
+precondition(!renewal.due(until: nil, free: true, now: noon) && !renewal.due(until: sevenDays, free: true, now: noon + 23 * hour))
+precondition(!renewal.due(until: sevenDays, free: false, now: noon + 25 * hour) && renewal.due(until: sevenDays, free: true, now: noon + 25 * hour))
+precondition(renewal.ended(.away, until: sevenDays, now: noon + 25 * hour) == nil)
+precondition(!renewal.due(until: sevenDays, free: true, now: noon + 25 * hour + 599) && renewal.due(until: sevenDays, free: true, now: noon + 25 * hour + 601))
+precondition(renewal.ended(.failed, until: sevenDays, now: noon + 26 * hour) == nil && !renewal.due(until: sevenDays, free: true, now: noon + 27 * hour))
+precondition(renewal.due(until: sevenDays, free: true, now: noon + 33 * hour))
+precondition(renewal.ended(.away, until: sevenDays, now: noon + 130 * hour)!.contains("Wi-Fi") && renewal.ended(.away, until: sevenDays, now: noon + 131 * hour) == nil)
+precondition(renewal.ended(.away, until: sevenDays, now: noon + 170 * hour)!.contains("è scaduta") && !renewal.due(until: sevenDays, free: true, now: noon + 40 * 24 * hour))
+var signedOut = Renewal()
+precondition(signedOut.ended(.account, until: sevenDays, now: noon)!.contains("Xcode") && signedOut.ended(.done, until: sevenDays, now: noon + 48 * hour) == nil)
+// Apple may give the same permit again; and a try asked for by hand counts as one.
+var again = Renewal()
+let late = noon + 2 * 24 * hour
+precondition(again.due(until: sevenDays, free: true, now: late) && again.ended(.done, until: sevenDays, now: late) == nil)
+precondition(!again.due(until: sevenDays, free: true, now: late + hour) && again.due(until: sevenDays, free: true, now: late + 7 * hour))
+precondition(again.ended(.busy, until: sevenDays, now: noon + 6 * 24 * hour) == nil && again.due(until: sevenDays, free: true, now: noon + 6 * 24 * hour))
+again = Renewal()
+again.began(now: late + 20 * hour)
+precondition(again.ended(.failed, until: sevenDays, now: late + 20 * hour) == nil && !again.due(until: sevenDays, free: true, now: late + 21 * hour))
+print("OK: the permit of the app on the phone, every day and quietly")
 // Steady noise from the first moment: without the floor a phrase starts and never ends.
 func phrases(_ floor: Bool) -> (Int, Bool) {
     var ears = Detector(), under = Floor(), ended = 0

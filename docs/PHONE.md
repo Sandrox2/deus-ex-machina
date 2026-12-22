@@ -4,7 +4,7 @@ Tap **Chiama il Mac** on your iPhone and you are in the same conversation you wo
 
 | | The app | The page in Safari |
 |---|---|---|
-| To have it | Xcode on the Mac and an Apple account; a free one is enough, but the app has to be [put back every seven days](#the-app) | Nothing |
+| To have it | Xcode on the Mac and an Apple account; a free one is enough, and Voce [renews the app by itself](#the-app) | Nothing |
 | Phone locked, or another app in front | The call goes on: to iOS it is a phone call | The voice may stop |
 | The Mac's screen | **Vedi il Mac** opens [Sill](https://github.com/Saffsanity/sill), a separate app that also lets you touch and type; the voice goes on behind it | On the page, sharp enough to read, to look at only |
 | A locked Mac | One tap and Face ID [unlock it](#unlocking-the-mac-with-face-id) | It stays locked |
@@ -28,7 +28,9 @@ It is small, it is in [`ios`](../ios), and you build it yourself: there is no co
 
 There is no need to choose a team in the project: the script passes yours, and nothing of it ends up in the repository. If Apple says that the app's identifier belongs to somebody else, take one of your own and always use the same: `BUNDLE=com.example.voce scripts/release-iphone.sh`.
 
-With a free account iOS stops opening the app after seven days. Run the script again, with the phone near the Mac: the pairing and the permissions stay. A paid account makes it a year.
+With a free account iOS opens an app for seven days, then wants a new permit from Apple. **Voce gets it by itself**, once a day: when the phone is on the same Wi-Fi as the Mac, or on a cable, the Mac is unlocked and nobody is speaking. It takes about ten seconds; the phone can stay locked, and the app is not touched, unless Apple has meanwhile changed the certificate that signs it: then it is installed again, with everything in it still there. *Impostazioni › App del telefono* in the menu says how long it is good for, and a click renews it at once. The capsule speaks up when Apple wants you to sign in again, in *Xcode › Settings › Apple Accounts*, and in the last two days, when it says what is in the way. The Mac that put the app on the phone is the one that renews it: let one Mac do it. Away from it for a week, the app stops opening until you are back: nothing is lost, and the page in Safari still works. What Xcode answered last is in `data/release-iphone.log`.
+
+To put a new version of the app on the phone run the script again: the pairing and the permissions stay. A paid Apple account makes the seven days a year.
 
 ## Pair the phone, once
 

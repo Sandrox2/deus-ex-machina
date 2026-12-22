@@ -6,6 +6,7 @@ import Cocoa
 protocol Spot {
     var pid: pid_t { get }
     var selects: Bool? { get }          // is something selected in it? Nil when the field does not say
+    var isEmpty: Bool { get }           // it says so
     func isSame(as other: any Spot) -> Bool
     func sharesWindow(with other: any Spot) -> Bool
     func before(_ ours: String) -> Place.Before
@@ -13,6 +14,7 @@ protocol Spot {
     func leaves(by point: CGPoint) -> Bool
     func takeBack(_ ours: String, go: () -> Bool) -> Bool
     func deselect(after ours: String) -> Bool
+    func regain(after ours: String, clicked: CGPoint) -> Bool
     func type(_ text: String)
     func erase(_ count: Int)
 }
@@ -102,6 +104,10 @@ struct Place: Spot {
     }
     // A terminal does not say either, but there nothing is typed over.
     var selects: Bool? { cursor().map { $0.length > 0 } ?? (isWeb ? nil : false) }
+    var isEmpty: Bool {
+        guard readable, let count = Self.read(element, kAXNumberOfCharactersAttribute) as? Int, count <= 2 else { return false }
+        return count == 0 || text(before: CFRange(location: count, length: 0), count)?.allSatisfy(\.isWhitespace) == true
+    }
     private var isWeb: Bool { Self.read(element, "AXDOMClassList") != nil || Self.read(element, "AXDOMIdentifier") != nil }
     func isSame(as other: any Spot) -> Bool { (other as? Place).map { CFEqual(element, $0.element) } ?? false }
     func sharesWindow(with other: any Spot) -> Bool {
@@ -165,6 +171,38 @@ struct Place: Spot {
         guard let cursor = cursor() else { return false }
         if case .ours = before(ours) { return select(CFRange(location: cursor.location, length: 0)) }
         return select(CFRange(location: cursor.location + cursor.length, length: 0))
+    }
+    // A click on a button, or on nothing, takes the keyboard from the field and may give it to nobody. It comes back here if
+    // the user is still in this window, with the cursor after our words: some editors would put it at the beginning.
+    func regain(after ours: String, clicked: CGPoint) -> Bool {
+        guard readable, isFree(clicked), let window, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let front = Self.other(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute), CFEqual(front, window),
+              AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else { return false }
+        let limit = ProcessInfo.processInfo.systemUptime + 0.2
+        while Self.current()?.isSame(as: self) != true {
+            guard ProcessInfo.processInfo.systemUptime < limit else { return false }
+            usleep(5000)
+        }
+        if case .ours = before(ours) { return true }
+        // Not there any more, they were sent: the cursor stays where the app has put it.
+        guard !ours.isEmpty, let count = Self.read(element, kAXNumberOfCharactersAttribute) as? Int, count <= 100_000,
+              let all = text(before: CFRange(location: count, length: 0), count) else { return true }
+        let there = (all as NSString).range(of: ours, options: .backwards)
+        return there.location == NSNotFound || select(CFRange(location: there.location + there.length, length: 0))
+    }
+    // Nobody has the keyboard, that is the page the field is in, or the button that was clicked. It is never taken from a
+    // password, a list, a menu or a dialog.
+    private func isFree(_ clicked: CGPoint) -> Bool {
+        guard !IsSecureEventInputEnabled() else { return false }
+        guard let now = Self.other(Self.system, kAXFocusedUIElementAttribute) else { return true }
+        if Self.read(now, kAXRoleAttribute) as? String == kAXButtonRole {
+            var corner = CGPoint.zero, size = CGSize.zero
+            guard let at = Self.read(now, kAXPositionAttribute), CFGetTypeID(at) == AXValueGetTypeID(), AXValueGetValue(at as! AXValue, .cgPoint, &corner),
+                  let of = Self.read(now, kAXSizeAttribute), CFGetTypeID(of) == AXValueGetTypeID(), AXValueGetValue(of as! AXValue, .cgSize, &size)
+            else { return false }
+            return CGRect(origin: corner, size: size).contains(clicked)
+        }
+        return Self.line(up: element) { CFEqual($0, now) }.last.map { CFEqual($0, now) } == true
     }
     // An app may say yes and take a moment, or say yes and do nothing: only what the field shows counts.
     private func select(_ range: CFRange) -> Bool {
@@ -241,7 +279,7 @@ enum Keyboard {
     }
     private var acted: Act?             // the last thing the user did besides speaking
     private var keyed: (any Spot)?      // where, if it was a key typed: nothing is selected there any more
-    private var clicked = Date.distantPast
+    private var clicked = Date.distantPast, point = CGPoint.zero
     private var rest = false            // a long text is written a piece at a time: there is more
     private var landed = false          // the key is up, and the words are where the user was then
     private var left = false            // the user went on after the release: what is written stays as it is
@@ -336,12 +374,18 @@ enum Keyboard {
             away = !here
             return
         }
-        guard home != nil, !away, let place = focus(), isHome(place), acted == nil || isOurs(place) else { return }
-        if case .click(let point) = way, !place.leaves(by: point) { return }
+        guard let home else { return }
+        let now = focus()
+        if case .click(let next) = way, !(now ?? home).leaves(by: next) {
+            point = next
+            return
+        }
+        let waits = now == nil && go()          // before the keyboard moves the click must be held, not only waiting its turn
+        guard let place = now ?? (waits ? regained() : nil), isHome(place), !isSent(from: place), acted == nil || isOurs(place) else { return }
+        if !away { moves += 1 }
         away = true
         clicked = clock()
-        moves += 1
-        guard !text.typed.isEmpty, place.takeBack(text.typed, go: go) else { return }
+        guard !text.typed.isEmpty, place.takeBack(text.typed, go: { waits || go() }) else { return }
         back += text.typed.count
         text.wrote("")
         taken = true
@@ -431,6 +475,12 @@ enum Keyboard {
         if case .ours(selected: false) = place.before(text.typed) { return true }
         return false
     }
+    // The field is empty now: a button has sent our words, and that part is done.
+    private func isSent(from place: any Spot) -> Bool {
+        guard acted != nil, !text.typed.isEmpty, place.isEmpty else { return false }
+        text.close()
+        return true
+    }
     // Still the field of the first words? An app that draws its field again may hand out a new element for it.
     private func isHome(_ place: any Spot) -> Bool {
         guard let home, !place.isSame(as: home) else { return true }
@@ -440,6 +490,12 @@ enum Keyboard {
         case .changed: return false
         case .unknown: return acted == nil && !away && place.needsSpace() == nil      // it cannot be read: an empty one can
         }
+    }
+
+    // The user pressed a button near the words, or clicked on nothing, and no field has the keyboard now: theirs again.
+    private func regained() -> (any Spot)? {
+        guard let home, acted == .click, !taken, home.regain(after: text.typed, clicked: point) else { return nil }
+        return home
     }
 
     // As much of a long text as goes in one after the other: a terminal takes a burst for something pasted.
@@ -452,7 +508,7 @@ enum Keyboard {
             if reaching(taken) { clicked = clock() }
             if clock().timeIntervalSince(clicked) < (taken ? Self.takenBack : Self.arrives) { return false }
         }
-        guard let place = focus() else {
+        guard let place = focus() ?? (released ? regained() : nil) else {
             if home != nil && acted != nil { away = true }
             return false
         }
@@ -476,7 +532,7 @@ enum Keyboard {
             }
             // Unless the words are still right before the cursor, it is somewhere new. A field that cannot be read does not
             // say what is there: after a letter typed by hand, or a click that may have moved nothing, a space.
-            if !isOurs(place) { text.move(space: place.needsSpace() ?? (act == .letter || text.isHere)) }
+            if isSent(from: place) || !isOurs(place) { text.move(space: place.needsSpace() ?? (act == .letter || text.isHere)) }
             acted = nil
         }
         var (erase, more) = text.step(to: whole)
