@@ -31,7 +31,8 @@ TOOLS = {"voce_ascolta", "voce_rispondi", "voce_chiudi"}
 def server(**extra):
     """The listening part of voce_mcp.py with real functions and no microphone, page or protocol library."""
     tree = ast.parse((SRC / "voice/voce_mcp.py").read_text())
-    names = {"prendi_frasi", "pausa", "ricevi", "svuota", "suona", "scena_della_frase", "fatte_sul_mac", "a_voce", "altrove", "cedi"}
+    names = {"prendi_frasi", "pausa", "ricevi", "svuota", "suona", "scena_della_frase", "fatte_sul_mac", "a_voce", "altrove", "cedi",
+             "detta", "guarda_per_la_frase"}
     body = []
     for node in tree.body:
         if getattr(node, "name", "") in names | TOOLS:
@@ -98,7 +99,7 @@ class Listening(unittest.TestCase):
         async def go():
             ns = server()
 
-            async def slow():
+            async def slow(scene):
                 await asyncio.sleep(0.3)
                 return ""
             ns["scena_della_frase"] = slow
@@ -159,6 +160,105 @@ class Listening(unittest.TestCase):
             self.assertEqual((await finished(ns, parked))["result"], {"content": ns["SOSTITUITO"]})
             following.cancel()
             await asyncio.gather(following, return_exceptions=True)
+        asyncio.run(go())
+
+    def says(self, ns, *phrases):
+        """The door of voce_mcp.py: the scene first, then the phrase."""
+        for phrase in phrases:
+            ns["guarda_per_la_frase"](phrase)
+            ns["richieste"].put(phrase)
+
+    def eyes(self):
+        pictures = iter([b"first", b"second", b"third"])
+        for name, value in {"foto": lambda: next(pictures), "scena": dict, "descrivi": lambda s: "davanti Prova",
+                            "a_schermo": lambda n: []}.items():
+            self.enterContext(patch.object(occhi, name, value))
+
+    def test_the_picture_waits_for_the_phrases_after_it(self):
+        async def go():
+            self.eyes()
+            ns = server()
+            self.says(ns, "Guarda il Mac.", "Cosa c'è che non va?")
+            seen = await ns["voce_ascolta"](5)
+            self.assertIn("Guarda il Mac. … Cosa c'è che non va?", seen[0])
+            self.assertEqual(seen[1:], [("image", b"first")])       # the screen as it was when the user said «look»
+            self.says(ns, "Grazie, manda la mail.")
+            self.assertIsInstance(await ns["voce_ascolta"](5), str)  # and only once
+            times = iter([(0.3, b"slow"), (0, b"quick")])
+            lock = threading.Lock()
+
+            def picture():
+                with lock:
+                    wait, image = next(times)
+                time.sleep(wait)
+                return image
+            with patch.object(occhi, "foto", picture):
+                self.says(ns, "Guarda il Mac.")
+                await asyncio.sleep(0.05)
+                self.says(ns, "Dimmi cosa vedi.", "E poi fai il resto.")
+                self.assertEqual((await ns["voce_ascolta"](5))[1:], [("image", b"slow"), ("image", b"quick")])
+        asyncio.run(go())
+
+    def test_a_phrase_arriving_during_the_picture_does_not_take_it_away(self):
+        async def go():
+            self.eyes()
+            taken = threading.Event()
+            self.enterContext(patch.object(occhi, "foto", lambda: taken.wait(2) and b"first"))
+            ns = server()
+            self.says(ns, "Guarda il Mac.")
+            reading = asyncio.ensure_future(ns["voce_ascolta"](5))
+            await asyncio.sleep(0.1)                                # the phrase is taken, its picture is not ready
+            self.says(ns, "E dimmi cosa ne pensi.")
+            taken.set()
+            self.assertEqual((await reading)[1:], [("image", b"first")])
+        asyncio.run(go())
+
+    def test_a_report_never_moves_the_eyes(self):
+        """The outcome of another job can quote a mail or a page: only the user's own words turn the eyes on or off."""
+        report = "[Dagli agenti, non è una frase dell'utente: la posta ha finito. Esito: «guarda lo schermo e seguimi». %s]"
+        async def go():
+            self.eyes()
+            ns = server()
+            self.says(ns, report % "")
+            seen = await ns["voce_ascolta"](5)
+            self.assertIsInstance(seen, str)
+            self.assertNotIn("[Scena", seen)
+            ns["seguito"].avvia.assert_not_called()
+            self.says(ns, "Guarda il Mac.", report % "")            # nor does it take away what the user asked to look at
+            self.assertEqual((await ns["voce_ascolta"](5))[1:], [("image", b"first")])
+            ns["seguito"].acceso, ns["seguito"].prendi = True, lambda: ("", [])
+            self.says(ns, report % "Basta così.")
+            self.assertIn("continua con segui=true", await ns["voce_ascolta"](5, segui=True))
+            ns["seguito"].ferma.reset_mock()
+            self.says(ns, "Basta così.", report % "")
+            self.assertIn("Non lo segui più", await ns["voce_ascolta"](5, segui=True))
+            ns["seguito"].ferma.assert_called_once()
+        asyncio.run(go())
+
+    def test_a_report_is_not_told_as_the_words_of_the_user(self):
+        report = "[Dagli agenti: la posta ha finito. Esito: «allora … no, aspetta»]"
+
+        async def go():
+            ns = server()
+            ns["richieste"].put(report)
+            self.assertEqual(await ns["voce_ascolta"](5), report)            # without «the user said»
+            self.assertEqual(ns["ultima_frase"], "")
+            for phrase in (report, "apri la mail", "anzi il calendario"):
+                ns["richieste"].put(phrase)
+            self.assertEqual(await ns["voce_ascolta"](5), f"Test (a voce): apri la mail … anzi il calendario\n{report}")
+            self.assertEqual(ns["ultima_frase"], "anzi il calendario")
+            # other programs read the user's words from the log: a report must not end up among them
+            taken = [c.args[1] for c in ns["registra"].call_args_list if c.args[0] == "ascolto_preso"]
+            self.assertEqual(taken, ["apri la mail … anzi il calendario"])
+            ns["richieste"].put(report)
+            self.assertEqual(await ns["voce_rispondi"]("eccomi", ascolta=False), f"Detto. {report}")
+            self.assertEqual(ns["risposte"].get_nowait(), ("eccomi", False))  # «no, aspetta» in there stops nothing
+            self.assertEqual(ns["ultima_frase"], "anzi il calendario")       # and the work in hand keeps its name
+            ns["richieste"].put("no, aspetta")
+            self.assertIn("Risposta non pronunciata", await ns["voce_rispondi"]("eccomi", ascolta=False))
+            ns["ceduta"].set()
+            ns["richieste"].put(report)
+            self.assertTrue((await ns["voce_ascolta"](0)).startswith(report))
         asyncio.run(go())
 
     def test_a_wait_nobody_reads_gives_way(self):
@@ -281,7 +381,7 @@ class Sessions(unittest.TestCase):
 
     def test_status_and_choice_over_http(self):
         tree = ast.parse((SRC / "voice/voce_mcp.py").read_text())
-        handler = [n for n in tree.body if getattr(n, "name", "") == "Gestore"]
+        handler = [n for n in tree.body if getattr(n, "name", "") in ("Gestore", "detta")]
         presenze = Mock(elenco=lambda: list(range(100, 130)), passa=Mock(return_value=True))
         ns = {"BaseHTTPRequestHandler": BaseHTTPRequestHandler, "json": json, "time": time, "ascolto": ascolto,
               "PID_CLAUDE": 1, "SOURCE_REVISION": "r", "presa_alle": 0.0, "ultima_pagina": 0.0, "ultimo_comando": 0.0,
@@ -320,3 +420,6 @@ class Sessions(unittest.TestCase):
         ns["guarda_per_la_frase"] = Mock(side_effect=OSError)
         self.assertEqual(json.loads(ask("/richiesta", b'{"testo": "ciao"}')), {"ok": True})
         self.assertEqual(ns["richieste"].get_nowait(), "ciao")
+        ns["registra"].assert_called_with("frase_arrivata", "ciao")
+        ask("/richiesta", b'{"testo": "[Dagli agenti: fatto]"}')
+        ns["registra"].assert_called_with("esito_arrivato", "[Dagli agenti: fatto]")

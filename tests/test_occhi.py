@@ -63,7 +63,7 @@ class Eyes(unittest.TestCase):
     def test_phrase_carries_scene(self):
         log = Mock()
         ns = functions("voice/voce_mcp.py", {"prendi_frasi", "ricevi", "svuota", "scena_della_frase", "guarda_per_la_frase",
-                                             "fatte_sul_mac"},
+                                             "fatte_sul_mac", "detta"},
                        asyncio=asyncio, queue=queue, time=time, threading=threading, registra=log,
                        richieste=queue.Queue(), ultima_scena=None, fatte=collections.deque(maxlen=5), suonato=False,
                        seguito=SimpleNamespace(acceso=False),
@@ -71,8 +71,8 @@ class Eyes(unittest.TestCase):
                                              chiesto=occhi.chiesto, elenca=occhi.elenca, foto=lambda: b"jpeg",
                                              vuole_vedere=occhi.vuole_vedere, vuole_guida=occhi.vuole_guida,
                                              a_schermo=lambda nome: [dict(VIDEO, punti=90, visibile=True)]))
-        ns["richieste"].put("chiudi questa")
         ns["guarda_per_la_frase"]()
+        ns["richieste"].put("chiudi questa")
         def take():
             return asyncio.run(ns["prendi_frasi"](0))
         self.assertEqual(take(), ["chiudi questa\n[Scena mentre parlava: davanti Note]"])
@@ -81,8 +81,8 @@ class Eyes(unittest.TestCase):
         self.assertNotIn("davanti Note", logged)              # the scene stays out of the log on disk
 
         ns["occhi"].scena = lambda: time.sleep(5)             # eyes that hang must not hold the phrase
-        ns["richieste"].put("apri Safari")
         ns["guarda_per_la_frase"]()
+        ns["richieste"].put("apri Safari")
         start = time.monotonic()
         self.assertEqual(take(), ["apri Safari"])
         self.assertLess(time.monotonic() - start, 1.5)
@@ -98,20 +98,20 @@ class Eyes(unittest.TestCase):
 
         ns["occhi"].scena = lambda: {"app": "Safari"}         # a named thing already on screen comes with the phrase
         ns["occhi"].descrivi = lambda s: "davanti Safari"
-        ns["richieste"].put("Apri GPT Live 1.2")
         ns["guarda_per_la_frase"]("Apri GPT Live 1.2")
+        ns["richieste"].put("Apri GPT Live 1.2")
         self.assertEqual(take(), ["Apri GPT Live 1.2\n[Scena mentre parlava: davanti Safari; "
                                   "a schermo per «GPT Live 1.2»: 1) link «GPT-Live 1.2 is here»]"])
         self.assertNotIn("is here", " ".join(str(c) for c in log.call_args_list))   # what is on screen stays off disk
 
-        ns["richieste"].put("Guarda lo schermo")              # asked to look: the picture comes with the phrase
-        ns["guarda_per_la_frase"]("Guarda lo schermo")
+        ns["guarda_per_la_frase"]("Guarda lo schermo")        # asked to look: the picture comes with the phrase
+        ns["richieste"].put("Guarda lo schermo")
         text, picture = take()
         self.assertEqual(picture, b"jpeg")
         self.assertIn("[Qui sotto lo schermo com'era mentre parlava.]", text)
         ns["occhi"].foto = lambda: None
-        ns["richieste"].put("Guarda lo schermo")
         ns["guarda_per_la_frase"]("Guarda lo schermo")
+        ns["richieste"].put("Guarda lo schermo")
         self.assertIn("Immagine dello schermo non riuscita", take()[0])
 
     def test_asked_to_look_or_to_follow(self):
