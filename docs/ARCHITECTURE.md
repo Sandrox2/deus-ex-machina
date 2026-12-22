@@ -59,7 +59,7 @@ A listening tool can wait for minutes, and as a plain call it kept the session b
 | Mic page, page API (`/sessione`, `/tts`, `/tts_flusso`, `/richiesta`, `/risposta`, `/coda`), hand-over (`/cedi`, `/passa/...`), MCP server | 127.0.0.1:18770 | Claude Code (`claude mcp add voce`) |
 | Transcription and fast commands (`/stt`, `/live/...`, `/detta/...`, `/comando`, `/stato`) | 127.0.0.1:8771 | `voce_apri`, if not already running |
 | Cua Driver daemon | `~/.cua-driver/mani.sock` | `src/hands/cua-mani` |
-| Page for the phone, its voice line and its screen line | 127.0.0.1:18772, reached from your tailnet through a `tailscale serve` that lives as long as Voce | Voce.app, only once a phone is paired or being paired ([details](PHONE.md)) |
+| Page for the phone, the voice line (page and [app](../ios)) and the screen line | 127.0.0.1:18772, reached from your tailnet through a `tailscale serve` that lives as long as Voce | Voce.app, only once a phone is paired or being paired ([details](PHONE.md)) |
 
 Everything binds to 127.0.0.1 only. POST requests with an `Origin` other than the page are rejected.
 

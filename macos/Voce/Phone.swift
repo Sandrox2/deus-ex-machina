@@ -162,6 +162,7 @@ final class PhonePanel: NSWindow {
     private var call = ""                            // the one that is on: a line that comes back must name it
     private var opened = false
     private var opening = false
+    private var forgotten = 0                        // times: a way in that was being opened meanwhile is closed
     private var answering: Task<String, Error>?
     private var voice: PhoneSocket?
     private var view: PhoneSocket?
@@ -224,6 +225,8 @@ final class PhonePanel: NSWindow {
         return try await task.value
     }
     private func unlock() async throws -> String {
+        let before = forgotten
+        defer { if before != forgotten { shut(); server.stop() } }
         let me: Tailnet.Me
         if let instead { me = instead } else { me = try await Tailnet.me() }
         let known = phones, files = Self.files()
@@ -238,6 +241,7 @@ final class PhonePanel: NSWindow {
             guard await listening() else { next.close(); throw Tailnet.Problem.taken }
             way = next
         }
+        guard before == forgotten else { throw CancellationError() }
         opened = true
         return me.origin
     }
@@ -268,8 +272,8 @@ final class PhonePanel: NSWindow {
         self.panel = panel
         // macOS wants Voce reopened after this permission, so it comes before the code.
         if !CGPreflightScreenCaptureAccess() {
-            panel.show("Per far vedere lo schermo al telefono, macOS chiede il permesso «Registrazione schermo e audio di sistema» per Voce.\n\nAttivalo, riapri Voce e torna qui. Senza, la chiamata funziona solo a voce.",
-                       button: "Chiedi il permesso") { [weak self] in
+            panel.show("macOS chiederà il permesso «Registrazione schermo e audio di sistema» per Voce. Serve solo alla pagina in Safari, per far vedere lo schermo: se la usi, attivalo, riapri Voce e torna qui.\n\nCon l’app Voce sul telefono non serve.",
+                       button: "Avanti") { [weak self] in
                 if !CGRequestScreenCaptureAccess() { self?.code() }
             }
             return
@@ -285,7 +289,7 @@ final class PhonePanel: NSWindow {
                 await Tailnet.warm(origin)
                 let text = PhoneGate.secret(bytes: 16)
                 server.queue.async { [server] in server.code = (text, .now() + 180) }
-                panel.show("Tailscale acceso sul telefono, poi inquadra il codice con la fotocamera.\n\nVale tre minuti e per un solo telefono.",
+                panel.show("Tailscale acceso sul telefono, poi inquadra il codice dall’app Voce. Senza l’app va bene la fotocamera: si apre la pagina in Safari.\n\nVale tre minuti e una volta sola.",
                            code: origin + "/#abbina=" + text, button: "Nuovo codice") { [weak self] in self?.code() }
             } catch {
                 let why = error as? Tailnet.Problem
@@ -301,12 +305,13 @@ final class PhonePanel: NSWindow {
     private func remember(_ digest: String) {
         defaults.set(Array(phones.union([digest])).sorted(), forKey: "phones")
         Trace.write("phone paired")
-        panel?.show("Telefono abbinato.\n\nPer chiamare: apri la pagina in Safari e tocca «Chiama il Mac».", button: "Chiudi") { [weak self] in
+        panel?.show("Telefono abbinato.\n\nPer chiamare tocca «Chiama il Mac».", button: "Chiudi") { [weak self] in
             self?.panel?.close()
         }
         onChange?()
     }
     func forget() {
+        forgotten += 1
         hangUp("Questo telefono non è più abbinato.")
         defaults.removeObject(forKey: "phones")
         shut()

@@ -397,7 +397,7 @@ function etichetta(testo, stato, livello = 0) {
   const suono = chiamata?.suono;
   if (suono?.fermo) { testo = "Audio in pausa: tocca lo schermo"; stato = "switch"; }
   else if (suono?.occupato) { testo = "Il microfono del telefono è occupato"; stato = "switch"; }
-  else if (suono?.muto && stato === "ready") testo = "Muto";
+  else if (suono?.muto && testo === "In ascolto") testo = "Muto";
   $("etichetta").textContent = testo;
   corpo.dataset.voce = stato;
   corpo.style.setProperty("--livello", livello);

@@ -1,20 +1,39 @@
 # Call your Mac from the phone
 
-Open a page in Safari on your iPhone, tap **Chiama il Mac**, and you are in the same conversation you would have sitting in front of it: you speak into the phone, Claude's answer comes out of the phone, and the Mac's screen is on the page, sharp enough to read. At home or outside, over your own [Tailscale](https://tailscale.com) network. There is no app to install on the phone, no developer account, no audio driver on the Mac and no service in between.
+Tap **Chiama il Mac** on your iPhone and you are in the same conversation you would have sitting in front of it: you speak into the phone and Claude's answer comes out of the phone. At home or outside, over your own [Tailscale](https://tailscale.com) network, with no audio driver on the Mac and no service in between. There are two ways, and the Mac answers both in the same manner:
 
-> **Status.** Tested on a Mac with the page in Chrome and in WebKit, and with simulated phones (echo, street noise, dropped lines). Not yet measured on many phones: see [what to look at](#if-something-sounds-wrong) if yours behaves differently.
+| | The app | The page in Safari |
+|---|---|---|
+| To have it | Xcode on the Mac and an Apple account; a free one is enough, but the app has to be [put back every seven days](#the-app) | Nothing |
+| Phone locked, or another app in front | The call goes on: to iOS it is a phone call | The voice may stop |
+| The Mac's screen | **Vedi il Mac** opens [Sill](https://github.com/Saffsanity/sill), a separate app that also lets you touch and type; the voice goes on behind it | On the page, sharp enough to read, to look at only |
+| One tap away | Its icon, the Action button, Siri | A bookmark |
+
+> **Status.** Tested on a Mac only: the page in Chrome and in WebKit, the app's own line, call and sound, and simulated phones (echo, street noise, dropped lines). What takes a real iPhone, such as its echo cancellation, the system call and the locked screen, has not been measured yet: see [what to look at](#if-something-sounds-wrong).
 
 ## What you need
 
-1. Tailscale on the Mac and on the phone, signed in with the **same account**, and *HTTPS Certificates* switched on for your network (login.tailscale.com › DNS). Safari gives the microphone only to an HTTPS page.
-2. macOS 13 or later to see the screen; with macOS 12 the call is voice only.
-3. An iPhone with iOS 16.4 or later. iOS 27.2 or later is better: some earlier versions crackle when a page uses echo cancellation ([WebKit bug 326286](https://bugs.webkit.org/show_bug.cgi?id=326286)).
+1. Tailscale on the Mac and on the phone, signed in with the **same account**, and *HTTPS Certificates* switched on for your network (login.tailscale.com › DNS). iOS gives the microphone only to an HTTPS page, and the app accepts nothing less.
+2. For the app, iOS 18 or later. For the page, iOS 16.4 or later; 27.2 or later is better, because some earlier versions crackle when a page uses echo cancellation ([WebKit bug 326286](https://bugs.webkit.org/show_bug.cgi?id=326286)).
+3. macOS 13 or later to see the screen on the page; with macOS 12 the page is voice only.
+
+## The app
+
+It is small, it is in [`ios`](../ios), and you build it yourself: there is no copy to download.
+
+1. Install Xcode from the App Store, open it once and let it add iOS. In *Settings › Apple Accounts* sign in with your Apple account, then *Manage Certificates… › + › Apple Development*.
+2. Pair the iPhone with Xcode (*Window › Devices*) and switch on *Developer Mode* on it (*Settings › Privacy & Security*).
+3. Run `scripts/release-iphone.sh`. The first time, iOS asks to trust the developer, which is you, in *Settings › General › VPN & Device Management*.
+
+There is no need to choose a team in the project: the script passes yours, and nothing of it ends up in the repository. If Apple says that the app's identifier belongs to somebody else, take one of your own and always use the same: `BUNDLE=com.example.voce scripts/release-iphone.sh`.
+
+With a free account iOS stops opening the app after seven days. Run the script again, with the phone near the Mac: the pairing and the permissions stay. A paid account makes it a year.
 
 ## Pair the phone, once
 
-1. On the Mac choose **Chiama dal telefono…** from the Voce menu. The first time macOS asks to let Voce record the screen: allow it, reopen Voce and choose the item again. Without it you can still talk.
-2. Turn Tailscale on in the phone and point the camera at the code. It is good for three minutes and for one phone. *VPN On Demand* in the Tailscale app keeps it on by itself, so that a call is one tap.
-3. In Safari tap **Chiama il Mac** and allow the microphone. Add the page to your bookmarks: from the next time that is all you need.
+1. On the Mac choose **Chiama dal telefono…** from the Voce menu. The first time macOS asks to let Voce record the screen, for the page in Safari: allow it, reopen Voce and choose the item again. Without it you can still talk.
+2. Turn Tailscale on in the phone. Open the app and point it at the code, or use the phone's camera for the page. The code is good for three minutes and once: app and page are paired separately. *VPN On Demand* in the Tailscale app keeps it on by itself, so that a call is one tap.
+3. Tap **Chiama il Mac** and allow the microphone. If you use the page, add it to your bookmarks.
 
 The first time, Tailscale requests an HTTPS certificate for this Mac. Certificates are listed in public logs, so **the Mac's name in your Tailscale network becomes public** and stays there. Only the name: the page cannot be reached from outside your network. If the name says too much, change it in Tailscale before pairing.
 
@@ -24,9 +43,10 @@ The first time, Tailscale requests an HTTPS certificate for this Mac. Certificat
 |---|---|
 | Speak, or speak over Claude | As in front of the Mac: a phrase ends with a short silence, and your voice stops the answer. |
 | **Muto** | The microphone sends nothing. **Tieni premuto e parla** appears: only what you say while holding it is heard. Good for noisy places. |
-| **Schermo** | Shows or hides the Mac's screen. Hidden, it uses no data. Pinch or tap twice to enlarge: the Mac sends more detail for the part you are reading. Turn the phone sideways for the whole width. |
-| **Apri una nuova sessione di Claude** | Appears when nobody is going to answer: no session has voice, or it has been busy for a while. |
-| **Riaggancia** | Ends the call, and so does closing the page. *Riaggancia il telefono* in the menu and the switch of the capsule do the same from the Mac. |
+| **Vedi il Mac** (app) | Opens Sill, which has its own app on the Mac and its own pairing: a phone paired with it holds the Mac's keyboard and pointer. The way back is the call at the top of the phone's screen. |
+| **Schermo** (page) | Shows or hides the Mac's screen. Hidden, it uses no data. Pinch or tap twice to enlarge: the Mac sends more detail for the part you are reading. Turn the phone sideways for the whole width. |
+| **Apri una nuova sessione di Claude** | Appears when nobody is going to answer: no session has voice, the one that has it ended its turn without listening, or it has been busy for a while. |
+| **Riaggancia** | Ends the call, and so does closing the app or the page. *Riaggancia il telefono* in the menu and the switch of the capsule do the same from the Mac. |
 
 The Mac's own microphone is closed during a call, and goes back to what it was doing afterwards. If no Claude session has voice when you call, Voce opens one.
 
@@ -34,10 +54,10 @@ The Mac's own microphone is closed during a call, and goes back to what it was d
 
 | | |
 |---|---|
-| the phone is locked or you change app | In a normal Safari tab the voice should go on; the picture stops and comes back with the page. A page added to the Home Screen may lose the microphone: use the bookmark. |
+| the phone is locked or you change app | With the app nothing changes: the call is at the top of the screen and on the lock screen, with its own mute and hang-up. In a normal Safari tab the voice should go on; the picture stops and comes back with the page. A page added to the Home Screen may lose the microphone: use the bookmark. |
 | the line drops | The call is kept for a minute. When the phone is back, Claude takes up the answer from the sentence it was saying, and says what it had ready meanwhile. |
 | the Mac hangs up while the phone has no line | The call is over. A phone never starts one by itself: it takes a tap. |
-| a phone call or Siri takes the microphone | The page says so and starts again by itself; if it does not, touch the screen. |
+| somebody calls you, or Siri or an alarm takes the microphone | In the app, answering a real call ends this one; after Siri or an alarm it goes on. The page says that the microphone is taken and starts again by itself; if it does not, touch the screen. |
 | there is steady noise around | Voce learns the level of the last seconds and listens above it. A lone cough or a slammed door may pause the answer for a second; it goes on by itself. |
 | the Mac is locked, as it usually is when you are away | You see the lock screen. You can talk with Claude, who can work with files, commands and services but not with the apps. If no session has voice, the new one opens in a Terminal window of its own, because a locked Mac takes no keystrokes for a tab. |
 | the Mac is asleep | It cannot be called. With a paired phone Voce keeps it awake while it is **plugged in**, with the display off (*Impostazioni › Resta sveglio per il telefono*). On battery, or with the lid closed, it sleeps. |
@@ -48,9 +68,9 @@ Whoever talks to Claude Code on your Mac can make it act, so there are three loc
 
 1. **Your network.** Voce listens on `127.0.0.1:18772` and opens nothing on the router. `tailscale serve` is the only way in, runs only while Voce does and leaves nothing in Tailscale's settings. That port cannot be published by Tailscale Funnel.
 2. **Your account.** Tailscale says who is calling and overwrites any claim made by the caller. Only the account that owns the Mac gets an answer, not other people in the same network.
-3. **Your phone.** The code on the Mac's screen gives the phone a secret that the page itself cannot read. The Mac keeps only its fingerprint. Requests from other sites open in the same browser are refused.
+3. **Your phone.** The code on the Mac's screen gives the phone a secret. The page itself cannot read it, and the app keeps it in the keychain of that phone, out of iCloud. The Mac keeps only its fingerprint. Requests from other sites open in the same browser are refused. Safari, though, sends the page's secret to anything else published over HTTPS under the same name of the Mac, whatever its port: do not put there what you do not trust.
 
-*Dimentica i telefoni abbinati* closes the way in and makes every phone start again from the code. Whoever holds your unlocked phone can call the Mac: use it if you lose one.
+*Dimentica i telefoni abbinati* closes the way in and makes every phone start again from the code: in the app, *Dimentica il Mac* and then the new code. Whoever holds your unlocked phone can call the Mac: use it if you lose one.
 
 Sound and picture travel between the two devices and nowhere else, inside Tailscale's encryption. What you say is then transcribed and answered exactly as in front of the Mac, with the same services ([privacy notes](SETUP.md#privacy-and-permissions)). `audio.log` receives figures every few seconds (loudness, lost audio, pictures drawn), never words or sound.
 
@@ -70,9 +90,9 @@ phone echo=-52/-38 quiet=-61/-44 lost=12 hz=48000 frames=140 kb=410 behind=0 vis
 
 ## For contributors
 
-`scripts/test-mac.sh` checks who may come in, the messages, the sound code and the flow of pictures, in a few seconds and without permissions. `tests/phone-call.sh` runs whole calls on the Mac alone, silently: the page in a Chromium browser and in WebKit, or phones made of code with their own troubles (`ENGINES="drop echo-20 street"`, see `tests/phone-virtual.js`). It never reaches the real services that can act on the Mac.
+`scripts/test-mac.sh` checks who may come in, the messages, the sound code of page and app and the flow of pictures, in a few seconds and without permissions. `tests/phone-call.sh` runs whole calls on the Mac alone, silently: the page in a Chromium browser and in WebKit, or phones made of code with their own troubles (`ENGINES="drop echo-20 street"`, see `tests/phone-virtual.js`). `ENGINES="app-drop app-street"` does the same with the line, the call and the sound of the iPhone app, which are plain Swift and run on the Mac (`tests/ios/main.swift`); microphone, system call and screens need a real iPhone. It never reaches the real services that can act on the Mac.
 
-The page and the Mac speak over two WebSockets, so that a heavy picture never holds up a word:
+Page and app speak to the Mac over WebSockets. The page has two, so that a heavy picture never holds up a word; the app only the first:
 
 | Line | Phone → Mac | Mac → phone |
 |---|---|---|

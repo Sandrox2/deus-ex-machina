@@ -26,7 +26,7 @@ Between a phrase and the next the Claude session is idle, not stuck waiting: you
 
 ### From your phone
 
-Away from the desk, the same conversation works from an iPhone: a page in Safari with your voice, Claude's answer and the Mac's screen, over your own Tailscale network and nothing else. [Call your Mac from the phone](docs/PHONE.md)
+Away from the desk, the same conversation works from an iPhone, over your own Tailscale network and nothing else: a small app that you build yourself and that iOS treats as a phone call, or a page in Safari with the Mac's screen on it. [Call your Mac from the phone](docs/PHONE.md)
 
 ## What we built
 

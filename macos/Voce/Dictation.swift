@@ -308,7 +308,7 @@ enum Paste {
                 guard let self, self.recording else { return }
                 self.onState?(self.hold?.latched == true ? "latched" : "recording", self.recorder.level)
                 // Left open and forgotten: write what there is instead of recording for ever.
-                if Date().timeIntervalSince(self.started) > Self.longest { self.hold?.reset(); self.end() }
+                if Date().timeIntervalSince(self.started) > Self.longest { self.finish() }
             }
         }
         meter = timer
@@ -334,6 +334,11 @@ enum Paste {
         onState?("off", 0)
     }
 
+    // Without waiting for the key: what has been said so far is written.
+    func finish() {
+        hold?.reset()
+        end()
+    }
     private func end() {
         cue?.cancel()
         meter?.invalidate()

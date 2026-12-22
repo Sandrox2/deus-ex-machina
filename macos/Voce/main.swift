@@ -457,6 +457,8 @@ import ServiceManagement
         beforePhone = conversing
         state.phone = true
         dropConversation()
+        dictation.finish()
+        dictating = nil                     // it ends unseen: from here on the capsule and the phone show the call
         capsule.caption("Chiamata dal telefono", final: true, accent: true)
         if state.reachable || waitingForLaunch { requestMic(true) } else { startAssistant() }
     }
@@ -521,7 +523,7 @@ import ServiceManagement
             c.onState = { [weak self] name, level in
                 guard let self, self.activation == ticket else { return }
                 self.amplitude = level
-                self.phone.show(self.label, name, level, stuck: self.stuck)
+                self.phone.show(self.label, self.tint(name), level, stuck: self.stuck)
                 if name != self.activity {
                     if name == "deaf" { Trace.write("no signal: every sample is zero") }
                     self.activity = name
@@ -735,7 +737,7 @@ import ServiceManagement
     var label: String {
         if let dictating { return dictating }
         if let notice { return notice }
-        if !state.reachable && !conversing {
+        if !state.reachable && !conversing && !phone.calling {
             if !dictation.enabled { return "Nessuna sessione" }
             if !dictation.ready { return Dictation.trustNotice }
             return state.earsReady ? "Tieni ⌃ per dettare" : "In attesa di Parakeet"
@@ -755,6 +757,10 @@ import ServiceManagement
         case "switch": return "Cambio audio…"
         default: return "Avvio microfono…"
         }
+    }
+    // On the phone, the colours of the capsule: purple while Claude is at it, grey when nobody would hear.
+    func tint(_ activity: String) -> String {
+        ["Claude lavora", "Claude occupato"].contains(label) ? "output" : label == "Claude non ascolta" ? "off" : activity
     }
     var stuck: Bool { stale || claude.silent || (!state.reachable && !waitingForLaunch && !launchWhenOffline) }
     private var previousStatus = ""
@@ -779,7 +785,7 @@ import ServiceManagement
         infoItem.title = label
         sessionItem.isHidden = !state.reachable || claude.name.isEmpty
         sessionItem.title = "Sessione: " + Session.short(claude.name, 34)
-        phone.show(label, activity, amplitude, stuck: stuck)
+        phone.show(label, tint(activity), amplitude, stuck: stuck)
         phoneItem.title = phone.calling ? "Riaggancia il telefono" : "Chiama dal telefono…"
         forgetItem.isHidden = !phone.paired
         awakeItem.isHidden = !phone.paired

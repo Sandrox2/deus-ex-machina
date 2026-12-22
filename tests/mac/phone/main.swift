@@ -1,7 +1,7 @@
 // A whole call without a phone, without Tailscale and without Claude: the real page, server, conversation and screen,
 // with stand-ins for the voice server and the transcription (tests/phone-services.py). tests/phone-call.sh runs it.
 //   phone-test chrome    the page is opened by a browser that plays a recording as its microphone
-//   phone-test gate      only the server, for tests/phone-gate.js
+//   phone-test gate      only the server, for tests/phone-gate.js and for the iPhone app (VOCE_ORIGIN)
 //   phone-test webkit    the page runs here, in the engine Safari uses, with WebKit's own mock microphone
 import Cocoa
 import WebKit
@@ -126,7 +126,8 @@ func say(_ words: String) { print(String(format: "%6.2f ", Date().timeIntervalSi
 if CommandLine.arguments.contains("gate") {
     let server = PhoneServer()
     var open = [PhoneSocket]()          // in the app the call keeps them
-    server.gate = PhoneGate(origin: "https://mac.example.ts.net:18772", login: "owner@example.com", phones: [PhoneGate.digest("prova")])
+    server.gate = PhoneGate(origin: ProcessInfo.processInfo.environment["VOCE_ORIGIN"] ?? "https://mac.example.ts.net:18772",
+                            login: "owner@example.com", phones: [PhoneGate.digest("prova")])
     server.files = ["/phone.html": ("text/html; charset=utf-8", Data("<p>page</p>".utf8))]
     server.code = (String(repeating: "0123456789abcdef", count: 2), .now() + 30)
     server.patience = 1

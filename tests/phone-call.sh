@@ -5,6 +5,7 @@
 #   tests/phone-call.sh [path of a Chromium browser]
 #   CALL=12              Chrome hangs up after the first exchange
 #   ENGINES="drop bang"  a phone made of code instead: the scenarios are in tests/phone-virtual.js. Two or three at once.
+#   ENGINES="app-drop"   the same, with the code of the iPhone app: tests/ios/main.swift
 set -euo pipefail
 cd "$(dirname "$0")/.."
 browser="${1:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
@@ -18,7 +19,12 @@ fi
 sources=()
 for file in macos/Voce/*.swift; do [[ "$file" == */main.swift ]] || sources+=("$file"); done
 swiftc -Onone -suppress-warnings -target "$(uname -m)-apple-macos13.0" -module-cache-path "$PWD/build/Modules" \
-  "${sources[@]}" tests/mac/phone/main.swift -o "$work/phone-test"
+  "${sources[@]}" tests/mac/phone/main.swift -o "$work/phone-test" & build=$!
+if [[ "${ENGINES:-}" == *app-* ]]; then
+  swiftc -Onone -target "$(uname -m)-apple-macos15.0" -module-cache-path "$PWD/build/Modules" \
+    ios/Voce/{Samples,Sound,Line,Call}.swift tests/ios/main.swift -o "$work/app-phone"
+fi
+wait $build
 python3 - "$work" <<'P'
 import subprocess, sys, wave
 work, rate = sys.argv[1], 48000
@@ -40,12 +46,15 @@ call() (  # engine, first port
   # A phone made of code needs a reply long enough to have something happen to it.
   [[ $1 == chrome || $1 == webkit ]] || export VOCE_REPLY="Adesso ti racconto una cosa un po' più lunga, così si capisce se il telefono si riascolta da solo."
   python3 tests/phone-services.py > "$work/$1-services.log" 2>&1 &
-  node tests/phone-proxy.js $(($2 + 1)) "$2" test@example.com prova > "$work/$1-proxy.log" 2>&1 &
-  "$work/phone-test" "$1" > "$work/$1.log" 2>&1 & test=$!
+  # The app sends the secret of a paired phone by itself.
+  secret=prova; [[ $1 != app-* ]] || secret=
+  node tests/phone-proxy.js $(($2 + 1)) "$2" test@example.com $secret > "$work/$1-proxy.log" 2>&1 &
+  "$work/phone-test" "${1#app-}" > "$work/$1.log" 2>&1 & test=$!
   if [[ $1 == chrome ]]; then
     sleep 2
     node tests/phone-chrome.js "$browser" "$work/speech.wav" "${CALL:-26}" "$work/page.png" > "$work/chrome-page.log" 2>&1
   elif [[ $1 == webkit ]]; then wait $test
+  elif [[ $1 == app-* ]]; then sleep 1; "$work/app-phone" "${1#app-}" "$work/speech.wav" > "$work/$1-phone.log" 2>&1
   else sleep 1; node tests/phone-virtual.js "$1" "$work/speech.wav" > "$work/$1-phone.log" 2>&1; fi
 )
 port=18790 running=()

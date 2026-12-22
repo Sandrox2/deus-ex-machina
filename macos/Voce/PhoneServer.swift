@@ -358,7 +358,8 @@ final class PhoneServer: @unchecked Sendable {
             let secret = PhoneGate.secret(), digest = PhoneGate.digest(secret)
             gate.phones.insert(digest)
             onPaired?(digest)
-            // Safari keeps it, the page's own code cannot read it, and no other site can make Safari send it.
+            // Safari keeps it, the page's own code cannot read it, and no other site can make Safari send it. Other ports
+            // of this Mac's name do receive it: a cookie knows nothing about ports.
             reply(c, 200, "application/json", Data("{\"abbinato\":true}".utf8),
                   ["Set-Cookie: \(PhoneGate.cookie)=\(secret); Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=34560000"])
         case ("POST", "/riaggancia"):
