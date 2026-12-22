@@ -803,6 +803,8 @@ var again = Renewal()
 let late = noon + 2 * 24 * hour
 precondition(again.due(until: sevenDays, free: true, now: late) && again.ended(.done, until: sevenDays, now: late) == nil)
 precondition(!again.due(until: sevenDays, free: true, now: late + hour) && again.due(until: sevenDays, free: true, now: late + 7 * hour))
+precondition(again.ended(.busy, until: sevenDays, now: noon + 6 * 24 * hour) == nil && again.due(until: sevenDays, free: true, now: noon + 6 * 24 * hour))
+again = Renewal()
 again.began(now: late + 20 * hour)
 precondition(again.ended(.failed, until: sevenDays, now: late + 20 * hour) == nil && !again.due(until: sevenDays, free: true, now: late + 21 * hour))
 print("OK: the permit of the app on the phone, every day and quietly")

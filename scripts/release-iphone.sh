@@ -6,7 +6,8 @@
 #   scripts/release-iphone.sh renew      only a new permit for the app put on a phone last, which can stay locked
 #   scripts/release-iphone.sh check      only compile, without account or phone
 #   TEAM=… PHONE=… BUNDLE=…              when there is more than one of them, or the app's name is already taken
-# Ends with 3 if the phone is not near, 4 if the Mac is locked, 5 if the Apple account has to be signed in again.
+# Ends with 3 if the phone is not near, 4 if the Mac is locked, 5 if the Apple account has to be signed in again, 75 if
+# another one is at work.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build
@@ -17,7 +18,10 @@ if ! xcodebuild -version > /dev/null 2>&1; then export DEVELOPER_DIR=/Applicatio
 xcodebuild -version > /dev/null 2>&1 || { echo "Xcode is missing: install it from the App Store. If it is not in Applications: sudo xcode-select -s <path to Xcode.app>"; exit 1; }
 # What this script put on a phone last. Renewing is about that app, that account and that phone, whatever else there is now.
 read -r was_bundle was_team was_phone was_signer was_permit <<< "$(defaults read com.lemons.voce phoneApp 2> /dev/null || true)"
-if [[ "${1:-}" == renew ]]; then BUNDLE="${BUNDLE:-$was_bundle}" TEAM="${TEAM:-$was_team}" PHONE="${PHONE:-$was_phone}"; fi
+if [[ "${1:-}" == renew ]]; then
+  [[ -n "$was_permit" ]] || { echo "Nothing to renew yet: put the app on the phone with scripts/release-iphone.sh."; exit 1; }
+  BUNDLE="${BUNDLE:-$was_bundle}" TEAM="${TEAM:-$was_team}" PHONE="${PHONE:-$was_phone}"
+fi
 bundle="${BUNDLE:-com.lemons.voce.iphone}"
 # Fifteen minutes at most: a build that hangs would keep Voce from ever trying again.
 build() { perl -e 'alarm 900; exec @ARGV' xcodebuild -quiet -project ios/Voce.xcodeproj -scheme Voce -derivedDataPath build/iphone "$@" PRODUCT_BUNDLE_IDENTIFIER="$bundle" build; }

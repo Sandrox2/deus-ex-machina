@@ -67,6 +67,8 @@ class AppOnThePhone(unittest.TestCase):
         return (self.home / "phone").read_text().split()
 
     def test_renews_what_was_put_there(self):
+        self.assertEqual(self.run_script("renew", PERMIT=ONE), 1)
+        self.assertIn("Nothing to renew yet", self.said)
         self.put()
         self.assertEqual(self.run_script("renew", PERMIT=TWO, MORE=SECOND), 0, self.said)
         self.assertEqual(self.phone, [TWO])
