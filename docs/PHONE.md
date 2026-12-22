@@ -46,10 +46,10 @@ The first time, Tailscale requests an HTTPS certificate for this Mac. Certificat
 | Two soft notes now and then (app) | Claude is working, or the Mac is opening a session: the line is fine. They stop when it speaks or listens. |
 | **Vedi il Mac** (app) | Opens Sill, which has its own app on the Mac and its own pairing: a phone paired with it holds the Mac's keyboard and pointer. The way back is the call at the top of the phone's screen. |
 | **Schermo** (page) | Shows or hides the Mac's screen. Hidden, it uses no data. Pinch or tap twice to enlarge: the Mac sends more detail for the part you are reading. Turn the phone sideways for the whole width. |
-| **Apri una nuova sessione di Claude** | Appears when nobody is going to answer: no session has voice, the one that has it ended its turn without listening, or it has been busy for a while. |
+| **Apri una nuova sessione di Claude** | Appears when nobody is going to answer: no session has voice, or the one that has it ended its turn without listening. Not while Claude is working. |
 | **Riaggancia** | Ends the call, and so does closing the app or the page. *Riaggancia il telefono* in the menu and the switch of the capsule do the same from the Mac. |
 
-The Mac's own microphone is closed during a call, and goes back to what it was doing afterwards. If no Claude session has voice when you call, Voce opens one.
+The Mac's own microphone is closed during a call and stays off afterwards, also when a conversation was going on in front of the Mac: hanging up ends it. The Claude session keeps waiting at no cost, and the next call goes on with it. If no session has voice when you call, Voce opens one.
 
 ## What to expect when…
 

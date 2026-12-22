@@ -165,7 +165,6 @@ import ServiceManagement
     var launchWhenOffline = false
     let dictation = Dictation()
     let phone = Phone()
-    var beforePhone = false          // whether this Mac was listening when the phone called
     var dictating: String?
     // The switch looks on only when it is asking for a conversation, not merely because the app is open.
     var conversing: Bool { state.wantsMic && (state.reachable || waitingForLaunch || launchWhenOffline) }
@@ -365,9 +364,7 @@ import ServiceManagement
     @objc func sleeping() { phone.hangUp("Il Mac va in stop."); requestMic(false) }
     // The switch: capsule, menu, window and Control-Option-Space. Voice only: listening and speech.
     @objc func toggleMic() {
-        guard phone.calling else { return requestMic(!conversing) }
-        beforePhone = false                 // switched off here: it does not come back on by itself after the call
-        phone.hangUp()
+        if phone.calling { phone.hangUp() } else { requestMic(!conversing) }
     }
 
     // Dictation: the key held alone, while no conversation is listening. `defaults write com.lemons.voce dictationKey`
@@ -454,7 +451,6 @@ import ServiceManagement
     @objc func forgetPhones() { phone.forget(); render() }
     @objc func toggleAwake() { phone.reachable.toggle(); render() }
     func phoneCalled() {
-        beforePhone = conversing
         state.phone = true
         dropConversation()
         dictation.finish()
@@ -462,11 +458,12 @@ import ServiceManagement
         capsule.caption("Chiamata dal telefono", final: true, accent: true)
         if state.reachable || waitingForLaunch { requestMic(true) } else { startAssistant() }
     }
+    // Hung up, the conversation is over: this Mac does not start listening to a room the caller may not be in.
     func phoneLeft() {
         state.phone = false
         dropConversation()
         capsule.caption("Chiamata finita", final: true, accent: true)
-        requestMic(beforePhone && state.reachable)
+        requestMic(false)
     }
     func dropConversation() {
         conversation?.stop()
@@ -770,7 +767,7 @@ import ServiceManagement
         ["Claude lavora", "Claude occupato"].contains(label) ? "output" : label == "Claude non ascolta" ? "off" : activity
     }
     var working: Bool { waitingForLaunch || ["Claude lavora", "Claude occupato"].contains(label) }
-    var stuck: Bool { stale || claude.silent || (!state.reachable && !waitingForLaunch && !launchWhenOffline) }
+    var stuck: Bool { claude.silent || (!state.reachable && !waitingForLaunch && !launchWhenOffline) }
     private var previousStatus = ""
     func render() {
         // Only state transitions, no transcripts, identifiers, audio or credentials.
