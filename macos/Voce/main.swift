@@ -682,7 +682,8 @@ import ServiceManagement
             }
             syncMic()
             phone.tick()
-            phoneApp.tick(free: conversation == nil && !state.wantsMic && !phone.calling && dictating == nil && !LockScreen.now().locked)
+            // Not `wantsMic`: that is already on when the app opens, before anybody speaks.
+            phoneApp.tick(free: conversation == nil && !conversing && !phone.calling && dictating == nil && !LockScreen.now().locked)
             render()
         }
     }
