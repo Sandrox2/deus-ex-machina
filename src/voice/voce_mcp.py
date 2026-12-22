@@ -443,6 +443,7 @@ class Gestore(BaseHTTPRequestHandler):
             adesso = time.monotonic()
             io = ascolto.sessione(PID_CLAUDE)
             self._json({"in_attesa": richieste.qsize(), "claude": PID_CLAUDE, "revision": SOURCE_REVISION,
+                        "frasi_in_attesa": sum(map(detta, list(richieste.queue))),  # le sue fermano le mani
                         "passaggio": time.monotonic() - presa_alle < 15,  # cambio di sessione voluto: il microfono resta
                         "attiva": adesso - ultima_pagina < 8 and adesso - ultimo_comando < 120,
                         # Che cosa sta facendo Claude, per la capsula: ascolta, lavora (su che cosa e da quanto), muta.
@@ -670,7 +671,9 @@ mcp = MCPServer("voce", extensions=[Attese()], log_level="ERROR", instructions=(
     "lavoro finisce con voce_ascolta o voce_rispondi. Il giro continua finché non dice di chiudere. "
     "Ogni frase arriva con una riga [Scena …]: è ciò che c'era sullo schermo mentre parlava (app davanti, "
     "finestra, elemento a fuoco, selezione, scheda di Safari). Parti da lì invece di guardare prima, e usala "
-    "per capire «questo», «qui», «questa pagina». Se chiede di guardare, con la frase arriva anche l'immagine dello "
+    "per capire «questo», «qui», «questa pagina». Un'azione si fa nell'app davanti, finché non ne nomina un'altra con "
+    "chiarezza: una parola storta che somiglia al nome di un'app non basta per cambiarla, e su un'ipotesi non parte mai "
+    "ciò che registra, chiama o invia. Se chiede di guardare, con la frase arriva anche l'immagine dello "
     "schermo in quel momento: rispondi da quella. Se chiede di seguirlo, segui=true. "
     "Quando chiede di aprire o premere qualcosa per nome, la riga "
     "dice anche se è già a schermo: «a schermo per «X»: 1) link «…»» vuol dire che è lì, e si preme quello con mani "

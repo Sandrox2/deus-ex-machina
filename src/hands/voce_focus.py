@@ -1,4 +1,5 @@
 """Finestra visibile e coda vocale. Usa esclusivamente il demone limitato di Mani."""
+import functools
 import http.client
 import json
 import os
@@ -7,6 +8,9 @@ import re
 import subprocess
 import sys
 import time
+
+
+PORTA = int(os.environ.get("VOCE_PORTA") or 18770)  # l'altra porta serve ai test
 
 
 def mani(nome, **args):
@@ -40,7 +44,7 @@ def mostra(app=None, pid=None, wid=None):
 
 
 def coda():
-    conn = http.client.HTTPConnection("127.0.0.1", 18770, timeout=0.25)
+    conn = http.client.HTTPConnection("127.0.0.1", PORTA, timeout=0.25)
     try:
         conn.request("GET", "/coda")
         r = conn.getresponse()
@@ -49,14 +53,20 @@ def coda():
         conn.close()
 
 
+@functools.lru_cache(maxsize=None)  # il ponte di Mani lo chiede a ogni gesto, e i processi sopra di lui non cambiano
 def stessa_sessione(claude):
+    """La sessione è quella del primo Claude sopra di noi: uno lanciato dentro un altro non ha la sua voce."""
     pid = os.getppid()
     for _ in range(5):
         if pid == claude:
             return True
         if pid <= 1:
             break
-        pid = int(subprocess.check_output(["ps", "-p", str(pid), "-o", "ppid="], timeout=0.4))
+        padre, nome = subprocess.check_output(["ps", "-p", str(pid), "-o", "ppid=,comm="], timeout=0.4,
+                                              text=True).strip().split(None, 1)
+        if Path(nome).name == "claude":
+            break
+        pid = int(padre)
     return False
 
 

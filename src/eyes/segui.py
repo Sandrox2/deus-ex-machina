@@ -61,7 +61,7 @@ class Mac:
             return foto.read_bytes(), grezza[int.from_bytes(grezza[10:14], "little"):]
 
     def scena(self):
-        return occhi.descrivi(occhi.scena())
+        return occhi.descrivi(occhi.scena(occhi.CON_CALMA))
 
 
 def diverso(a: bytes, b: bytes) -> float:

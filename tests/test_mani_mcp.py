@@ -6,8 +6,11 @@ import plistlib
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 BRIDGE = Path(__file__).resolve().parents[1] / "src/hands/mani_mcp.py"
 # A stand-in for `cua-driver mcp`: answers every request, and exits without answering the tool "die".
@@ -60,7 +63,24 @@ class BridgeTest(unittest.TestCase):
         fake.write_text(FAKE)
         call = Path(self.tmp.name) / "call.py"
         call.write_text(CALL)
-        env = {**os.environ, "MANI_CALL": json.dumps([sys.executable, str(call)]), "MANI_OFF": str(self.off), "MANI_CHILD": json.dumps([sys.executable, str(fake)]),
+        self.queue = {}                    # what the voice server of these tests says; the real one is never asked
+        test = self
+
+        class Voice(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps(test.queue).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+        self.voice = HTTPServer(("127.0.0.1", 0), Voice)
+        threading.Thread(target=self.voice.serve_forever, daemon=True).start()
+        self.addCleanup(self.voice.server_close)
+        self.addCleanup(self.voice.shutdown)
+        env = {**os.environ, "VOCE_PORTA": str(self.voice.server_port), "MANI_CALL": json.dumps([sys.executable, str(call)]), "MANI_OFF": str(self.off), "MANI_CHILD": json.dumps([sys.executable, str(fake)]),
                "MANI_DAVANTI": json.dumps({"pid": 4242, "window_id": 7, "app_name": "Safari"})}
         self.bridge = subprocess.Popen([sys.executable, str(BRIDGE)], stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, text=True, env=env)
@@ -139,6 +159,43 @@ class BridgeTest(unittest.TestCase):
         args, noted = sent("run_steps", pid=9, window_id=9, delivery_mode="foreground", steps=[
             {"tool": "bring_to_front", "args": {"pid": 9, "window_id": 9}}, {"click": {"x": 1, "y": 2}}])
         self.assertEqual(("delivery_mode" in args["steps"][1]["click"], noted), (False, False))
+
+    def test_a_phrase_not_read_yet_stops_the_next_gesture(self):
+        def stopped(name, **arguments):
+            result = self.ask("tools/call", name=name, arguments=arguments)["result"]
+            return bool(result.get("isError")) and "voce_ascolta(attesa_secondi=0)" in result["content"][0]["text"]
+        gestures = ("click", "type_text", "run_steps", "run_script", "launch_app", "bring_to_front", "browser_click", "kill_app")
+        mine = {"claude": os.getpid(), "in_attesa": 1}                       # the bridge is a child of this process
+        self.queue = {**mine, "frasi_in_attesa": 1}
+        self.assertEqual([g for g in gestures if not stopped(g)], [])
+        for reading in ("get_window_state", "list_windows", "verify_state", "zoom", "guarda", "end_session"):
+            self.assertFalse(stopped(reading), reading)
+        self.queue = mine                                                   # a voice server from before this field
+        self.assertTrue(stopped("click"))
+        self.queue = {**mine, "frasi_in_attesa": 0}                         # only the report of another job: no correction
+        self.assertFalse(stopped("click"))
+        self.queue = {**mine, "frasi_in_attesa": 1, "claude": 1}            # the voice is in another session
+        self.assertFalse(stopped("click"))
+        self.queue = {}
+        self.assertFalse(stopped("click"))
+        self.voice.shutdown()
+        self.voice.server_close()                                           # no voice at all
+        self.assertFalse(stopped("click"))
+
+    def test_whose_session_it_is(self):
+        sys.path.insert(0, str(BRIDGE.parent))
+        import voce_focus
+        above = {50: "40 /bin/sh", 40: "30 /Users/x/.local/bin/claude", 30: "20 -zsh", 20: "1 /opt/bin/claude"}
+        with patch.object(voce_focus.os, "getppid", return_value=50), \
+                patch.object(voce_focus.subprocess, "check_output", side_effect=lambda cmd, **_: above[int(cmd[2])] + "\n") as ps:
+            self.addCleanup(voce_focus.stessa_sessione.cache_clear)
+            voce_focus.stessa_sessione.cache_clear()
+            self.assertTrue(voce_focus.stessa_sessione(40))
+            self.assertFalse(voce_focus.stessa_sessione(20))       # a Claude started by another one has not its voice
+            self.assertFalse(voce_focus.stessa_sessione(99))
+            asked = ps.call_count
+            self.assertFalse(voce_focus.stessa_sessione(99))       # asked before every gesture: looked up once
+            self.assertEqual(ps.call_count, asked)
 
     def test_app_notes_arrive_once(self):
         def note(name, **arguments):

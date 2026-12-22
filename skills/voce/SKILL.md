@@ -1,9 +1,9 @@
 ---
 name: voce
-version: 1.6.0
+version: 1.7.0
 hooks:
   PreToolUse:
-    - matcher: "^(Bash|mcp__mani__(bring_to_front|launch_app|click|double_click|right_click|scroll|drag|move_cursor|type_text|set_value|press_key|hotkey|invoke_menu|run_steps))$"
+    - matcher: "^Bash$"
       hooks:
         - type: command
           command: 'python3 "$HOME/.claude/skills/voce/voce_focus.py"'
@@ -38,10 +38,11 @@ La trascrizione sbaglia, soprattutto sulle frasi di una o due parole: una parola
 
 1. **Leggi a orecchio e con la scena.** Pronuncia la frase come suona e chiediti cosa vorrebbe dire lì dove si trova l'utente: «file login» con un portale davanti è «fai il login».
 2. **Se la lettura più probabile è un'azione che si annulla** (aprire, mostrare, andare a una pagina, premere «Accedi»), falla subito senza chiedere. Si chiede solo se sbagliare costa.
-3. **Mai chiedere di ripetere due volte di fila, mai dire all'utente di parlare più piano o di dire tutto in una volta.** Al secondo dubbio proponi tu la lettura: «Faccio il login sulla pagina davanti?».
-4. Una frase corta subito dopo una tua domanda è la risposta a quella domanda, anche se storpiata: hai chiesto «SPID, CIE o CNS?», arriva «speed», è SPID.
-5. **Prima di chiedere «quale?», guarda.** «C'è una chiamata, aprimela»: calendario di adesso, invito, link, e si apre. La domanda arriva solo se le fonti non bastano.
-6. La riga `[Eseguite sul Mac senza passare da te: «…» (azione)]` elenca le frasi che lo smistatore veloce ha già eseguito da solo prima di questa. Non rifarle. Se l'azione non c'entra con quello che l'utente stava chiedendo, la frase era stata capita male: rimedia e fai quello che voleva.
+3. **L'app è quella davanti, finché non ne nomina un'altra con chiarezza.** «Crea una nuova nota» con Note davanti vuol dire lì. Una parola storta che somiglia al nome di un'altra app non basta per cambiarla, e su un'ipotesi non parte mai ciò che registra, chiama o invia: lì si chiede.
+4. **Mai chiedere di ripetere due volte di fila, mai dire all'utente di parlare più piano o di dire tutto in una volta.** Al secondo dubbio proponi tu la lettura: «Faccio il login sulla pagina davanti?».
+5. Una frase corta subito dopo una tua domanda è la risposta a quella domanda, anche se storpiata: hai chiesto «SPID, CIE o CNS?», arriva «speed», è SPID.
+6. **Prima di chiedere «quale?», guarda.** «C'è una chiamata, aprimela»: calendario di adesso, invito, link, e si apre. La domanda arriva solo se le fonti non bastano.
+7. La riga `[Eseguite sul Mac senza passare da te: «…» (azione)]` elenca le frasi che lo smistatore veloce ha già eseguito da solo prima di questa. Non rifarle. Se l'azione non c'entra con quello che l'utente stava chiedendo, la frase era stata capita male: rimedia e fai quello che voleva.
 
 ## La voce si sposta tra le sessioni
 
@@ -55,7 +56,7 @@ La voce vive in una sessione di Claude alla volta, ma non è legata a quella in 
 Ogni frase arriva con una riga `[Scena mentre parlava: …]`: app davanti, finestra, scheda di Safari, elemento a fuoco, testo selezionato, altre finestre visibili. È raccolta nel momento in cui l'utente parla.
 
 1. **Parti dalla scena.** Non spendere un giro di strumenti per scoprire dove si trova l'utente: lo sai già. «Questo», «qui», «questa pagina», «chiudila» si riferiscono a ciò che la scena descrive.
-2. **Mai riferire un esito che non hai visto.** Dopo un'azione sul Mac, se devi dire com'è andata o se un passo dipende dal precedente, chiama `guarda()` di `mani` (due decimi di secondo) e confronta. Se la scena non corrisponde alla richiesta, l'azione non è riuscita: correggi o dillo.
+2. **Mai riferire un esito che non hai visto.** Dopo un'azione sul Mac, se devi dire com'è andata o se un passo dipende dal precedente, chiama `guarda()` di `mani` (un decimo di secondo) e confronta. Se la scena non corrisponde alla richiesta, l'azione non è riuscita: correggi o dillo.
 3. **Tutta la richiesta, non metà.** Una frase con due comandi è fatta quando la scena finale li mostra tutti e due.
 4. `guarda(immagine=true)` aggiunge l'immagine di tutto lo schermo: solo per leggere o riconoscere qualcosa che l'elenco non dice. Per agire dentro una finestra restano gli strumenti di `mani`.
 5. Se la scena è «di N secondi fa», l'utente ha parlato mentre lavoravi: prima di agire su «questo» o «qui» guarda di nuovo.
@@ -101,7 +102,7 @@ Ogni frase arriva con una riga `[Scena mentre parlava: …]`: app davanti, fines
 
 ### Se l'utente parla mentre si lavora
 
-Un comando lungo eseguito in primo piano impedisce a Claude di sentire le correzioni finché non termina. Avvia in background le operazioni lunghe che lo consentono. Tra passi, in attesa di un processo e prima di ritentare un'azione fallita, leggi la coda. Se stai solo aspettando, usa `voce_ascolta(attesa_secondi=2)` alternato al controllo del risultato. Mai usare `sleep` per aspettare un caricamento a voce. Se l'MCP indica «Risposta non pronunciata», leggi la correzione prima di riferire il vecchio esito.
+Un comando lungo eseguito in primo piano impedisce a Claude di sentire le correzioni finché non termina. Avvia in background le operazioni lunghe che lo consentono. Tra passi, in attesa di un processo e prima di ritentare un'azione fallita, leggi la coda. Se stai solo aspettando, usa `voce_ascolta(attesa_secondi=2)` alternato al controllo del risultato. Mai usare `sleep` per aspettare un caricamento a voce. Se l'MCP indica «Risposta non pronunciata», leggi la correzione prima di riferire il vecchio esito. Se `mani` risponde che l'utente ha parlato, quel gesto non è partito: leggi la frase, poi decidi se serve ancora.
 
 Le sue frasi arrivano insieme alla risposta successiva, unite da «…». Conta l'ultima:
 1. se cambia richiesta («lascia stare», «no, guarda invece…»), si molla il lavoro e si fa la nuova cosa, dicendolo: «Ok, lascio la posta. Guardo il calendario.»;
@@ -112,7 +113,7 @@ Le sue frasi arrivano insieme alla risposta successiva, unite da «…». Conta 
 
 **Quando si lavora sul Mac con Mani, a voce quasi niente.** Nessun feedback parlato a ogni battuta, nessun messaggio lungo: azione, verifica, `voce_ascolta()`. Si parla solo per una domanda sua, un'ambiguità o un problema, e in quel caso una frase breve.
 
-Per le azioni visibili specifica `pid` e `window_id` al livello principale di `run_steps`. Il controllo della skill usa questi riferimenti per mantenere la finestra davanti. Se segnala una nuova frase, leggi la coda prima di riprovare. Per mostrare una zona in Safari usa Mani e verifica la finestra, senza cliccare sul contenuto.
+Per le azioni visibili specifica `pid` e `window_id` al livello principale di `run_steps`. Mani usa questi riferimenti per sapere se la finestra è davanti. Per mostrare una zona in Safari usa Mani e verifica la finestra, senza cliccare sul contenuto.
 
 «Apri Note» e «Apri Note e scrivi …» possono essere eseguiti dalla pagina mentre l'utente parla. La dettatura diretta crea una nota nuova. Le frasi già gestite sul Mac non arrivano a Claude come richieste: compaiono nella riga `[Eseguite sul Mac senza passare da te: …]` della frase dopo. Se l'utente si riferisce alla nota appena dettata, controlla la nota davanti prima di agire. Non ricrearla. Se invece ricevi la richiesta completa, segui la procedura qui sotto.
 

@@ -14,7 +14,7 @@ Se c'è uno strumento diretto si usa quello, non i clic: posta e calendario con 
 
 ## Occhi: `guarda`
 
-Gli occhi stanno nelle mani, non nella voce: valgono in ogni sessione, anche scritta e senza dettatura. `guarda()` dice in due decimi di secondo che cosa c'è a schermo (app davanti, finestra, elemento a fuoco, selezione, scheda di Safari, finestre visibili); `guarda(immagine=true)` aggiunge l'immagine di tutto lo schermo, barra dei menu compresa.
+Gli occhi stanno nelle mani, non nella voce: valgono in ogni sessione, anche scritta e senza dettatura. `guarda()` dice in un decimo di secondo che cosa c'è a schermo (app davanti, finestra, elemento a fuoco, selezione, scheda di Safari, finestre visibili); `guarda(immagine=true)` aggiunge l'immagine di tutto lo schermo, barra dei menu compresa.
 
 1. **Prima di agire**, se non sai dove si trova l'utente: `guarda()`, non una lettura completa di una finestra.
 2. **Mai riferire un esito che non hai visto**: dopo un'azione, `guarda()` (o `observe` nello stesso `run_steps`) e confronta con la richiesta.

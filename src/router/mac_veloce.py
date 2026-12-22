@@ -200,9 +200,7 @@ def decidi_jev(frase, davanti):
 
 def app_davanti():
     try:
-        return subprocess.check_output(["/usr/bin/osascript", "-e",
-            'tell application "System Events" to get name of first process whose frontmost is true'],
-            timeout=1, text=True).strip()
+        return occhi.app_davanti()["app"] or "sconosciuta"
     except (OSError, subprocess.SubprocessError):
         return "sconosciuta"
 

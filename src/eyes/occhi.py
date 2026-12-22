@@ -1,7 +1,7 @@
 """Occhi: che cosa c'è sullo schermo nel momento in cui l'utente parla. Solo lettura, solo su questo Mac.
 
 Una frase arrivava a Claude come testo nudo: per sapere dove si trova l'utente doveva spendere un giro di
-strumenti prima di agire, oppure agiva alla cieca. La scena si raccoglie in due o tre decimi di secondo e
+strumenti prima di agire, oppure agiva alla cieca. La scena si raccoglie in un decimo di secondo e
 viaggia con la frase: app davanti, finestra, elemento a fuoco, testo selezionato, scheda di Safari, finestre
 visibili. Serve anche a verificare un'azione appena fatta, con un solo sguardo.
 
@@ -11,6 +11,7 @@ import difflib
 import json
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -20,57 +21,9 @@ from urllib.parse import urlsplit
 
 CUA = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver"
 SOCK = Path.home() / ".cua-driver/mani.sock"
-SEP = "\x1f"
-
-# Un solo script: ogni lettura ha il suo try, un'app che non risponde non toglie il resto.
-SCRIPT = '''
-on dato(v)
-    try
-        if v is missing value then return ""
-        return v as text
-    on error
-        return ""
-    end try
-end dato
-set {nome, pacchetto, titolo, ruolo, etichetta, scelto, indirizzo} to {"", "", "", "", "", "", ""}
-tell application "System Events"
-    set p to first application process whose frontmost is true
-    set nome to my dato(name of p)
-    set pacchetto to my dato(bundle identifier of p)
-    try
-        set titolo to my dato(name of front window of p)
-    end try
-    try
-        set f to value of attribute "AXFocusedUIElement" of p
-        try
-            set ruolo to my dato(role description of f)
-        end try
-        try
-            set etichetta to my dato(description of f)
-        end try
-        if etichetta is "" then
-            try
-                set etichetta to my dato(title of f)
-            end try
-        end if
-        if etichetta is "" then
-            try
-                set etichetta to my dato(value of attribute "AXPlaceholderValue" of f)
-            end try
-        end if
-        try
-            set scelto to my dato(value of attribute "AXSelectedText" of f)
-        end try
-    end try
-end tell
-if pacchetto is "com.apple.Safari" then
-    try
-        tell application "Safari" to set indirizzo to my dato(URL of current tab of front window)
-    end try
-end if
-set AppleScript's text item delimiters to (character id 31)
-return {nome, pacchetto, titolo, ruolo, etichetta, scelto, indirizzo} as text
-'''
+DAVANTI = Path(__file__).with_name("davanti.py")
+TETTO = 0.5  # la frase aspetta la sua scena 0,6 secondi (voce_mcp.py): meglio una scena incompleta che nessuna
+CON_CALMA = 1.5  # chi chiede di guardare aspetta volentieri qualche decimo in più, se il Mac è carico
 
 
 def _corto(testo, limite):
@@ -88,15 +41,39 @@ def _indirizzo(url):
     return _corto(parti.hostname + parti.path.rstrip("/"), 90)
 
 
-def _davanti():
-    r = subprocess.run(["/usr/bin/osascript", "-e", SCRIPT], capture_output=True, text=True, timeout=1.5)
-    campi = r.stdout.rstrip("\n").split(SEP)
-    if r.returncode or len(campi) != 7:
-        return {}
-    nome, pacchetto, titolo, ruolo, etichetta, scelto, url = campi
-    return {"app": nome, "bundle": pacchetto, "finestra": _corto(titolo, 110), "ruolo": _corto(ruolo, 40),
-            "etichetta": _corto(etichetta, 60), "selezione": _corto(scelto, 300), "selezione_lunga": len(scelto),
-            "scheda": _indirizzo(url)}
+def app_davanti():
+    """L'app davanti. Lo dice il sistema, non l'app: pochi millesimi, anche quando lei non risponde."""
+    def chiedi(*cosa):
+        return subprocess.run(["/usr/bin/lsappinfo", *cosa], capture_output=True, text=True, timeout=0.5).stdout
+    r = chiedi("info", "-only", "name,bundleid,pid", chiedi("front").strip())
+    nome, bundle, pid = (re.search(e, r, re.M) for e in (r'^"(.*)" ASN:', r'bundleID="([^"]*)"', r"\bpid = (\d+)"))
+    return {"app": nome[1] if nome else "", "bundle": bundle[1] if bundle else "", "pid": int(pid[1]) if pid else 0}
+
+
+def _finestra(pid, limite=0.4):
+    """Titolo, elemento a fuoco e selezione di un'app. Se è lenta manca solo ciò che non ha detto in tempo."""
+    try:
+        righe = subprocess.run([sys.executable, str(DAVANTI), str(pid)], capture_output=True, timeout=limite).stdout
+    except subprocess.TimeoutExpired as ex:
+        righe = ex.stdout or b""
+    letto = {}
+    for riga in righe.splitlines():
+        try:
+            campo, valore, lunghezza = json.loads(riga)
+        except ValueError:  # tagliata a metà
+            continue
+        letto[campo] = valore
+        if campo == "selezione":
+            letto["selezione_lunga"] = lunghezza
+    return letto
+
+
+def _scheda():
+    """Solo Safari: l'indirizzo della pagina lo sa lui, tra i dati della finestra non c'è."""
+    r = subprocess.run(["/usr/bin/osascript", "-e",
+                        'tell application "Safari" to return URL of current tab of front window'],
+                       capture_output=True, text=True, timeout=1)
+    return _indirizzo(r.stdout.strip())
 
 
 def _finestre():
@@ -113,25 +90,33 @@ def _finestre():
     return nomi[:6]
 
 
-def scena():
-    """Raccoglie tutto insieme. Quello che non risponde in tempo manca, il resto arriva."""
+def scena(tetto=TETTO):
+    """Raccoglie tutto insieme. Ciò che non risponde in tempo manca, il resto arriva: l'app davanti c'è sempre."""
+    fine = time.monotonic() + tetto
     esito = {}
 
-    def prova(chiave, funzione):
+    def prova(chiave, funzione, *argomenti):
         try:
-            esito[chiave] = funzione()
+            esito[chiave] = funzione(*argomenti)
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             pass
-    inizio = time.monotonic()
-    fili = [threading.Thread(target=prova, args=a, daemon=True) for a in (("davanti", _davanti), ("finestre", _finestre))]
+    prova("app", app_davanti)
+    app = esito.get("app") or {}
+    letture = [("visibili", _finestre)]
+    if app.get("pid"):
+        letture.append(("finestra", _finestra, app["pid"], tetto - 0.1))
+    if app.get("bundle") == "com.apple.Safari":
+        letture.append(("scheda", _scheda))
+    fili = [threading.Thread(target=prova, args=a, daemon=True) for a in letture]
     for f in fili:
         f.start()
     for f in fili:
-        f.join(max(0.05, 1.6 - (time.monotonic() - inizio)))
-    s = dict(esito.get("davanti") or {})
-    if esito.get("finestre"):
-        s["visibili"] = esito["finestre"]
-    return s
+        f.join(max(0.05, fine - time.monotonic()))
+    w = esito.get("finestra") or {}
+    s = {**app, "finestra": _corto(w.get("titolo", ""), 110), "ruolo": _corto(w.get("ruolo", ""), 40),
+         "etichetta": _corto(w.get("etichetta", ""), 60), "selezione": _corto(w.get("selezione", ""), 300),
+         "selezione_lunga": w.get("selezione_lunga"), "scheda": esito.get("scheda"), "visibili": esito.get("visibili")}
+    return {campo: valore for campo, valore in s.items() if valore}
 
 
 def descrivi(s):
@@ -168,15 +153,6 @@ CORTESE = re.compile(r"[,.\s]+(?:per favore|grazie|per piacere)[.!?\s]*$", re.I)
 VUOTE = {"il", "lo", "la", "i", "gli", "le", "un", "una", "mio", "mia", "miei", "mie", "tuo", "tua", "di", "del", "della"}
 RUOLI = {"AXLink": "link", "AXButton": "pulsante", "AXRadioButton": "scheda", "AXTab": "scheda",
          "AXMenuItem": "voce di menu", "AXMenuButton": "menu", "AXCheckBox": "casella", "AXPopUpButton": "menu"}
-FRONTE = '''
-tell application "System Events"
-    set p to first application process whose frontmost is true
-    set t to ""
-    try
-        set t to name of front window of p
-    end try
-    return ((unix id of p) as text) & (character id 31) & t
-end tell'''
 
 
 def chiesto(frase):
@@ -215,19 +191,21 @@ def somiglia(nome, etichetta):
 
 
 def _finestra_davanti(sessione):
-    """La finestra che l'utente ha davanti, senza indovinare: se non è una sola e certa, nessuna."""
-    r = subprocess.run(["/usr/bin/osascript", "-e", FRONTE], capture_output=True, text=True, timeout=1.5)
-    pid, _, titolo = r.stdout.rstrip("\n").partition(SEP)
-    if r.returncode or not pid.isdigit():
+    """La finestra che l'utente ha davanti; None se non ce n'è. Mai indovinare: tra più finestre senza sapere quale, errore."""
+    pid = app_davanti()["pid"]
+    if not pid:
         return None
+    titolo = _finestra(pid).get("titolo")
     r = subprocess.run([CUA, "call", "--socket", str(SOCK), "list_windows",
-                        json.dumps({"pid": int(pid), "on_screen_only": True, "session": sessione})],
+                        json.dumps({"pid": pid, "on_screen_only": True, "session": sessione})],
                        capture_output=True, text=True, timeout=1.5)
     finestre = [w for w in json.loads(r.stdout).get("windows", [])
                 if w.get("layer") == 0 and w.get("on_current_space") is not False]
     stesse = [w for w in finestre if titolo and w.get("title") == titolo]
     scelta = stesse if len(stesse) == 1 else finestre
-    if len(scelta) != 1 or "Voce · Claude" in str(scelta[0].get("title")):
+    if len(scelta) > 1:
+        raise ValueError("quale finestra?")
+    if not scelta or "Voce · Claude" in str(scelta[0].get("title")):
         return None  # la pagina del microfono non è mai una destinazione
     return scelta[0]
 

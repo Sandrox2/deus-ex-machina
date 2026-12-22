@@ -423,3 +423,9 @@ class Sessions(unittest.TestCase):
         ns["registra"].assert_called_with("frase_arrivata", "ciao")
         ask("/richiesta", b'{"testo": "[Dagli agenti: fatto]"}')
         ns["registra"].assert_called_with("esito_arrivato", "[Dagli agenti: fatto]")
+        with patch.object(ascolto, "sessione", return_value={"nome": "", "ferma": False, "da": None}):
+            state = json.loads(ask("/coda"))
+            self.assertEqual((state["in_attesa"], state["frasi_in_attesa"]), (1, 0))   # a report does not stop the hands
+            ns["richieste"].put("no, l'altra")
+            state = json.loads(ask("/coda"))
+            self.assertEqual((state["in_attesa"], state["frasi_in_attesa"]), (2, 1))

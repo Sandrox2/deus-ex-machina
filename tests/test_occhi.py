@@ -3,7 +3,9 @@ import asyncio
 import collections
 import ast
 import json
+import os
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -27,12 +29,32 @@ def functions(file, names, **ns):
 VIDEO = {"etichetta": "GPT-Live 1.2 is here", "ruolo": "link", "token": "s00000001:5", "pid": 412, "window_id": 7}
 
 
+def front(name, bundle, pid=412):
+    """What lsappinfo prints for the frontmost app."""
+    return (f'"{name}" ASN:0x0-0x3f03f: (in front) \n    bundleID="{bundle}"\n    bundle path=[ NULL ] \n'
+            f'    pid = {pid} !cgsConnection !signalled type=[ NULL ] \n')
+
+
+def window(**fields):
+    """What davanti.py prints: one line per field, with its full length."""
+    return "".join(json.dumps([k, v[:2000], len(v)]) + "\n" for k, v in fields.items()).encode()
+
+
 class Eyes(unittest.TestCase):
-    def run_scene(self, fields, windows):
+    def run_scene(self, app, fields, windows, url=""):
+        """`fields` is what the window answers, or an exception to raise in its place."""
         def fake(cmd, **_):
+            if cmd[0] == "/usr/bin/lsappinfo":
+                return SimpleNamespace(stdout="ASN:0x0-0x3f03f:\n" if cmd[1] == "front" else front(*app))
+            if str(occhi.DAVANTI) in cmd:
+                self.assertEqual(cmd[-1], "412")
+                if isinstance(fields, Exception):
+                    raise fields
+                return SimpleNamespace(stdout=window(**fields))
             if cmd[0] == "/usr/bin/osascript":
-                return SimpleNamespace(returncode=0, stdout=occhi.SEP.join(fields) + "\n")
-            return SimpleNamespace(returncode=0, stdout=json.dumps({"windows": windows}))
+                self.assertEqual(app[0], "Safari")                # the only app asked for an address
+                return SimpleNamespace(stdout=url + "\n")
+            return SimpleNamespace(stdout=json.dumps({"windows": windows}))
         with patch.object(occhi.subprocess, "run", side_effect=fake):
             return occhi.scena()
 
@@ -40,14 +62,16 @@ class Eyes(unittest.TestCase):
         windows = [{"app_name": "Note", "layer": 0, "is_on_screen": True, "z_index": 2},
                    {"app_name": "Safari", "layer": 0, "is_on_screen": True, "z_index": 5},
                    {"app_name": "Dock", "layer": 20, "is_on_screen": True, "z_index": 9}]
-        s = self.run_scene(["Safari", "com.apple.Safari", "YouTube", "campo di testo", "Cerca", "x" * 500,
-                            "https://www.youtube.com/results?search_query=segreto#t=3"], windows)
+        s = self.run_scene(("Safari", "com.apple.Safari"),
+                           dict(titolo="YouTube", ruolo="campo di testo", etichetta="Cerca", selezione="x" * 5000), windows,
+                           "https://www.youtube.com/results?search_query=segreto#t=3")
+        self.assertEqual(s["bundle"], "com.apple.Safari")     # Mani picks the notes of the app from it
         line = occhi.descrivi(s)
         self.assertIn("davanti Safari, finestra «YouTube»", line)
         self.assertIn("scheda www.youtube.com/results", line)
         self.assertNotIn("segreto", line)                     # query strings can carry tokens
         self.assertIn("a fuoco campo di testo «Cerca»", line)
-        self.assertIn("(500 caratteri in tutto)", line)
+        self.assertIn("(5000 caratteri in tutto)", line)      # the whole length, not that of the part read
         self.assertLess(len(line), 700)
         self.assertTrue(line.endswith("altre finestre visibili Note"))  # front first, system layers left out
 
@@ -57,8 +81,33 @@ class Eyes(unittest.TestCase):
         self.assertEqual(occhi._indirizzo("file:///Users/x/secret.txt"), "")
         with patch.object(occhi.subprocess, "run", side_effect=OSError("no permission")):
             self.assertEqual(occhi.scena(), {})
-        s = self.run_scene(["Terminal", "com.apple.Terminal", "", "", "", "", ""], [])
-        self.assertEqual(occhi.descrivi(s), "davanti Terminal")
+        self.assertEqual(occhi.descrivi(self.run_scene(("Terminale", "com.apple.Terminal"), {}, [])), "davanti Terminale")
+
+    def test_slow_app_is_still_named(self):
+        # With Notes in front the window took over 1.5 s to answer: the scene came without the front app, and "create a
+        # new note" was done in another one.
+        windows = [{"app_name": n, "layer": 0, "is_on_screen": True, "z_index": z} for n, z in (("Note", 5), ("Safari", 2))]
+        late = subprocess.TimeoutExpired("davanti.py", 0.4, output=window(titolo="Tutte") + b'["ruolo", "are')
+        for answer, line in ((late, "davanti Note, finestra «Tutte»; altre finestre visibili Safari"),
+                             (subprocess.TimeoutExpired("davanti.py", 0.4), "davanti Note; altre finestre visibili Safari"),
+                             (OSError("crashed"), "davanti Note; altre finestre visibili Safari")):
+            self.assertEqual(occhi.descrivi(self.run_scene(("Note", "com.apple.Notes"), answer, windows)), line)
+
+    def test_scene_is_ready_before_the_phrase_leaves(self):
+        # The phrase waits 0.6 s for its scene at most: what is late is left out, and nothing can hold the rest.
+        stuck = threading.Event()
+        self.addCleanup(stuck.set)
+        with patch.object(occhi, "app_davanti", return_value={"app": "Note", "bundle": "com.apple.Notes", "pid": 412}), \
+                patch.object(occhi, "_finestra", side_effect=lambda *_: stuck.wait(5) and {}), \
+                patch.object(occhi, "_finestre", side_effect=lambda: stuck.wait(5) and []):
+            start = time.monotonic()
+            self.assertEqual(occhi.descrivi(occhi.scena()), "davanti Note")
+            self.assertLess(time.monotonic() - start, 0.59)
+
+    def test_window_reader_runs(self):
+        # The real one, on a process without windows: the bindings load, nothing is printed, nothing crashes.
+        r = subprocess.run([sys.executable, str(occhi.DAVANTI), str(os.getpid())], capture_output=True, timeout=10)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""))
 
     def test_phrase_carries_scene(self):
         log = Mock()
@@ -158,17 +207,19 @@ class Eyes(unittest.TestCase):
         self.assertEqual(occhi.chiesto("Ok, vai sul mio profilo e aggiorna la pagina"), "mio profilo")
         self.assertEqual(occhi.somiglia("mio profilo", "Il tuo profilo"), 80)
 
-    def on_screen(self, name, elements, windows=None, front="412" + occhi.SEP + "YouTube"):
+    def on_screen(self, name, elements, windows=None, title="YouTube"):
         windows = windows if windows is not None else [
             {"pid": 412, "window_id": 7, "layer": 0, "title": "YouTube", "bounds": {"x": 0, "y": 0, "width": 1400, "height": 800}}]
         calls = []
 
         def fake(cmd, **_):
             calls.append(cmd)
-            if cmd[0] == "/usr/bin/osascript":
-                return SimpleNamespace(returncode=0, stdout=front + "\n")
-            return SimpleNamespace(returncode=0, stdout=json.dumps(
-                {"windows": windows} if "list_windows" in cmd else {"elements": elements}))
+            if cmd[0] == "/usr/bin/lsappinfo":
+                return SimpleNamespace(stdout=front("Safari", "com.apple.Safari"))
+            if str(occhi.DAVANTI) in cmd:
+                return SimpleNamespace(stdout=window(titolo=title) if title else b"")
+            return SimpleNamespace(stdout=json.dumps({"windows": windows} if "list_windows" in cmd else elements
+                                                     if isinstance(elements, dict) else {"elements": elements}))
         with patch.object(occhi.subprocess, "run", side_effect=fake):
             return occhi.a_schermo(name, sessione="prova"), calls
 
@@ -199,16 +250,13 @@ class Eyes(unittest.TestCase):
         self.assertEqual(found[0]["punti"], 60)
         self.assertIsNone(occhi.unico(found))
 
-        with patch.object(occhi.subprocess, "run", side_effect=lambda cmd, **_: SimpleNamespace(
-                returncode=0, stdout="412" + occhi.SEP + "YouTube\n" if cmd[0] == "/usr/bin/osascript" else json.dumps(
-                    {"windows": [{"pid": 412, "window_id": 7, "layer": 0, "title": "YouTube"}]} if "list_windows" in cmd
-                    else {"code": "window_id_not_found"}))):
-            self.assertRaises(ValueError, occhi.a_schermo, "GPT Live 1.2")   # unread is not "nothing on screen"
+        self.assertRaises(ValueError, self.on_screen, "GPT Live 1.2", {"code": "window_id_not_found"})   # unread is not "nothing on screen"
 
         mic = [{"pid": 412, "window_id": 7, "layer": 0, "title": "Voce · Claude", "bounds": {}}]
-        self.assertEqual(self.on_screen("Chiudi", [dict(link, label="Chiudi")], mic, "412" + occhi.SEP + "Voce · Claude")[0], [])
+        self.assertEqual(self.on_screen("Chiudi", [dict(link, label="Chiudi")], mic, "Voce · Claude")[0], [])
         two = [{"pid": 412, "window_id": 7, "layer": 0, "title": "A"}, {"pid": 412, "window_id": 8, "layer": 0, "title": "B"}]
-        self.assertEqual(self.on_screen("GPT Live 1.2", [link], two, "412" + occhi.SEP)[0], [])   # which window? none
+        self.assertRaises(ValueError, self.on_screen, "GPT Live 1.2", [link], two, "")   # which one? no statement at all
+        self.assertEqual(self.on_screen("GPT Live 1.2", [link], [])[0], [])               # an app without windows
 
 
 if __name__ == "__main__":

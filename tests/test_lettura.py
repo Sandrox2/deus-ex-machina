@@ -60,6 +60,7 @@ class Anchor(unittest.TestCase):
 
     def test_misheard_phrases_reach_claude(self):
         self.assertIsNone(self.decide("Entra con Speed", "Terminal", answer("apri_app", 0.97, "terminale", 0.8)))
+        self.assertIsNone(self.decide("Entra con Speed", "Terminale", answer("apri_app", 0.97, "terminale", 0.8)))
         self.assertIsNone(self.decide("Entra go speed.", "Terminal", answer("apri_app", 0.88, "terminale", 0.8)))
         self.assertIsNone(self.decide("Entra con Speed", "Safari", answer("apri_app", 0.92, "safari", 0.8)))
         self.assertIsNone(self.decide("I login su lay su contest", "Terminal", answer("apri_app", 0.66, "terminale", 0.64)))
@@ -75,6 +76,14 @@ class Anchor(unittest.TestCase):
             action = "chiudi_app" if phrase.startswith("Chiudi") else "apri_app"
             self.assertEqual(self.decide(phrase, front, answer(action, 0.95, app)),
                              {"passi": [{"azione": action, "app": app}], "da": "jev"}, phrase)
+
+    def test_front_app(self):
+        with patch.object(r.occhi, "app_davanti", return_value={"app": "Note", "bundle": "com.apple.Notes", "pid": 4}):
+            self.assertEqual(r.app_davanti(), "Note")
+        with patch.object(r.occhi, "app_davanti", return_value={"app": "", "bundle": "", "pid": 0}):
+            self.assertEqual(r.app_davanti(), "sconosciuta")
+        with patch.object(r.occhi, "app_davanti", side_effect=OSError):
+            self.assertEqual(r.app_davanti(), "sconosciuta")
 
     def test_fixed_rules(self):
         self.assertTrue(r.fissa("Apri Safari."))

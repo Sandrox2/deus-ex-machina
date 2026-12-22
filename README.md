@@ -29,6 +29,7 @@ The switch in the capsule, or **Control + Option + Space** from any app, turns v
 | **See whose turn it is** | **Claude lavora**: Claude is working. **In ascolto**: it waits for you; after twenty seconds the session goes idle (Claude Code 2.1.304 or later), so you can type in it, and speaking wakes it up. **Claude non ascolta**: nobody would hear you, write *voce* in that window. |
 | **Move the voice** | With several Claude windows open, one click in the menu passes the voice to another that is waiting for it in the background. In any other, write *voce*. |
 | **Show Claude the screen** | *“Guarda lo schermo”* (“look at the screen”) sends the picture together with your phrase. After *“seguimi”* (“follow me”) Claude watches what you do step by step and speaks only when it helps. *“Basta”* (“enough”) ends it. |
+| **Correct it while it works** | Say it. The next click or keystroke of Mani, Claude’s hands on the Mac, is held back until Claude has read what you said. One already under way is not undone. |
 | **Stop** | In a conversation, Escape twice: the voice stops, the phrase you were saying is dropped and Claude’s hands stay still until your next one. Claude reads *Fermati* (“stop”) as soon as it checks for new phrases; a command it has already started is not cut off. |
 | **Use the Mac without voice** | Mani, the hands and eyes, work in every Claude session, spoken or typed. They work behind the window you are using, without waiting for you to stop. Claude is told to ask before a step that cannot be undone, such as sending or paying, and the ones that can be recognised by name are blocked until you say yes; a click by position on the screen is not recognised. *Mani: controllo del Mac* in the menu is the emergency stop. |
 
@@ -47,7 +48,7 @@ The first version had **2,148 lines of runtime code, two MCP servers, two skills
 | Component | What it does | Technology |
 |---|---|---|
 | 👂 [Ears](src/ears/) | Detects when you speak, transcribes your voice on your Mac and writes dictation as you talk | Native audio detector or Silero in Safari, Parakeet, MLX |
-| 👀 [Eyes](src/eyes/) | Tells Claude what is on screen when you speak, sends a picture when you ask and follows you step by step | AppleScript, Cua Driver, macOS screen capture |
+| 👀 [Eyes](src/eyes/) | Tells Claude what is on screen when you speak, sends a picture when you ask and follows you step by step | macOS Accessibility, Cua Driver, macOS screen capture |
 | 🗣️ [Voice](src/voice/) | Streams Claude’s answer and stops playback when you interrupt | ElevenLabs, optional Gemini TTS, macOS speech |
 | 🧠 [Router](src/router/) | Chooses how to handle each request and starts preparing a decision while you speak | Local rules, Jev, Claude Code |
 | 🙌 [Hands](src/hands/) | Inspects windows, clicks, types and uses native Mac commands | Cua Driver, AppleScript, macOS |

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mani MCP bridge between Claude Code and the Cua Driver proxy. Standard library only.
 
-Two jobs:
+What it adds to the driver:
 1. The emergency stop in the Voce menu. It is separate from the voice switch: Mani works in any Claude
    session, with or without voice. While ~/.cua-driver/mani.off exists every tool call is refused here, at
    once and without stopping the daemon, so no session loses its connection and releasing it is instant.
@@ -24,10 +24,15 @@ Two jobs:
 8. Read back what a batch wrote. `type_text` alone reports whether the text is in the field; inside `run_steps` the
    driver only says "Inserted N char(s)", which is not a confirmation. When a batch ends by typing and reads nothing
    back, the bridge looks at the field and adds what it found. It never types again.
+9. Stop when the user speaks. A phrase said while Claude works waits in the queue of the voice server, and it may be
+   a correction: until that session has read it, a gesture is refused and only reading the screen is allowed. It was
+   a hook of the voice skill, which a session that starts from the word "voce" does not load: a click went out one
+   second after the user had said no.
 
 Launched by `cua-mani mcp`. Messages are one JSON object per line, passed through untouched.
 """
 import base64
+import http.client
 import json
 import os
 import plistlib
@@ -42,6 +47,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "eyes"))
 import occhi  # noqa: E402  standard library only, like this bridge
+import voce_focus  # noqa: E402  same
 SORGENTE = Path(__file__).resolve()
 MTIME_AVVIO = SORGENTE.stat().st_mtime
 OFF = Path(os.environ.get("MANI_OFF") or Path.home() / ".cua-driver/mani.off")
@@ -58,6 +64,10 @@ CONFERMA_SCHEMA = {"type": "boolean", "description": (
 GUARDATI = {"click", "double_click", "press_key", "hotkey", "type_text", "invoke_menu", "run_steps"}
 AZIONI = {"click", "double_click", "right_click", "set_value", "type_text", "press_key", "hotkey", "scroll", "drag",
           "move_cursor"}
+LETTURE = re.compile(r"^(get|list|check|verify|parse)_|_session$|^(health_report|zoom|clipboard_read)$")
+PARLATO = ("L'utente ha parlato mentre lavoravi e la frase non è ancora letta: può essere una correzione. Questo passo non è "
+           "stato eseguito. Leggila con voce_ascolta(attesa_secondi=0), poi decidi se serve ancora. Se sei un agente in "
+           "background non leggerla tu, spetta alla conversazione principale: aspetta qualche secondo e riprova.")
 # A label that starts with one of these verbs names a step that cannot be undone; so does a move to the trash.
 IRREVERSIBILE = re.compile(
     r"^(invia|inviare|conferma|confermo|paga|pagare|acquista|compra|firma|firmare|pubblica|elimina|cancella|cestina|"
@@ -68,7 +78,7 @@ CAMPI = re.compile(r"text ?field|text ?area|combo ?box|search ?field", re.I)
 RIGA = re.compile(r'\[(\d+)\]\s+(AX\w+)(?:\s+"((?:[^"\\]|\\.)*)")?(?:\s+=\s+"((?:[^"\\]|\\.)*)")?')
 TOKEN = re.compile(r"^(s[0-9a-f]{8}):(\d+)$")
 REGOLE = """Mani usa il Mac in ogni sessione, scritta o a voce: non servono né la voce né la skill per cominciare.
-1. Quale strumento: app del Mac e pagine in Safari si fanno con mani. Un browser di automazione (jev-browser) solo se l'utente lo nomina, oppure per un modulo lungo o una lista da filtrare, dicendolo prima. Una pagina, uno strumento: non passare dall'uno all'altro a metà; se uno non riesce, dillo.
+1. Quale app: quella davanti (guarda), finché l'utente non ne nomina un'altra. Quale strumento: app del Mac e pagine in Safari si fanno con mani. Un browser di automazione (jev-browser) solo se l'utente lo nomina, oppure per un modulo lungo o una lista da filtrare, dicendolo prima. Una pagina, uno strumento: non passare dall'uno all'altro a metà; se uno non riesce, dillo.
 2. Davanti o dietro lo decide la finestra, non la voce. L'utente chiede di aprire, mostrare o fare qualcosa sulla pagina che sta guardando: bring_to_front, poi lavora lì. Tutto il resto si fa in background sulla finestra dov'è, mentre l'utente usa il Mac per altro: non fermarti e non aspettare che smetta. Un gesto "foreground" su una finestra che non è davanti il ponte lo consegna in background e lo dice.
 3. guarda() mostra che cosa c'è a schermo: per orientarti e prima di riferire un esito.
 4. Inviare, pagare, firmare, annullare, cancellare: solo dopo il sì dell'utente a quel passo."""
@@ -88,7 +98,7 @@ RILETTO = {
 GUARDA = "guarda"
 GUARDA_TOOL = {"name": GUARDA, "description": (
     "Gli occhi: che cosa c'è adesso sullo schermo (app davanti, finestra, elemento a fuoco, selezione, scheda di "
-    "Safari, finestre visibili), in due decimi di secondo, in qualsiasi sessione, con o senza voce. Usalo per "
+    "Safari, finestre visibili), in un decimo di secondo, in qualsiasi sessione, con o senza voce. Usalo per "
     "orientarti prima di agire e per verificare un'azione prima di riferirne l'esito. Con immagine=true aggiunge "
     "l'immagine di tutto lo schermo, barra dei menu compresa: solo se serve leggere o riconoscere qualcosa che "
     "l'elenco non dice. Solo lettura."),
@@ -197,6 +207,15 @@ def finestra_davanti():
         return max(finestre, key=lambda w: w.get("z_index", 0), default=None)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+def ha_parlato():
+    """Has the user said something that this very session has not read? About a millisecond when nobody has."""
+    try:
+        stato = voce_focus.coda()
+        return bool(stato.get("frasi_in_attesa", stato.get("in_attesa"))) and voce_focus.stessa_sessione(stato.get("claude"))
+    except (OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError):
+        return False   # no voice server, no phrases
 
 
 def argomenti(passo):
@@ -416,7 +435,7 @@ class Bridge:
     def guarda(self, ident, args):
         """Answered in its own thread: the eyes take a few tenths of a second and never block the hands."""
         try:
-            scena = occhi.scena()
+            scena = occhi.scena(occhi.CON_CALMA)
             risultato = {"content": vedi(scena, bool(args.get("immagine")))}
             with self.lock:
                 nota = self.prendi_nota(scena.get("bundle"))
@@ -586,6 +605,11 @@ class Bridge:
             with self.lock:
                 self.send({"jsonrpc": "2.0", "id": ident, "result": {
                     "isError": True, "content": [{"type": "text", "text": SPENTE}]}})
+            return
+        if method == "tools/call" and not LETTURE.search(str(params.get("name"))) and ha_parlato():
+            with self.lock:
+                self.send({"jsonrpc": "2.0", "id": ident, "result": {
+                    "isError": True, "content": [{"type": "text", "text": PARLATO}]}})
             return
         if method == "tools/call":
             params = message.get("params") or {}
