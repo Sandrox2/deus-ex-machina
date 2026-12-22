@@ -4,6 +4,8 @@ import Cocoa
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let capsule = Capsule()
+capsule.setFrameOrigin(NSPoint(x: -9000, y: -9000))      // drawn, not shown
+capsule.resting = false
 let surface = capsule.contentView!
 // label, activity, switch on, caption shown after the label is set, dictation
 let states: [(String, String, Bool, String?, Bool)] = [
@@ -25,10 +27,9 @@ let states: [(String, String, Bool, String?, Bool)] = [
     ("Scrivi «voce» nella sessione di Claude. Dal menu: Nuova sessione di Claude a voce", "off", true, nil, false),
     ("Non ti sento", "deaf", true, nil, false),
     ("Microfono non disponibile. Controlla l’ingresso audio.", "off", false, nil, false),
-    ("Microfono spento", "off", false, nil, false),
 ]
 let row: CGFloat = 62, column: CGFloat = 480
-let rows = (states.count + 1) / 2
+let rows = states.firstIndex { $0.4 }!          // the conversation on the left, from dictation on to the right
 let canvas = NSSize(width: column * 2, height: row * CGFloat(rows) + 16)
 let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(canvas.width * 2), pixelsHigh: Int(canvas.height * 2),
     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,

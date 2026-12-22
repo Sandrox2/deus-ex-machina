@@ -735,7 +735,7 @@ def apri_interfaccia():
         if (info.get("CFBundleIdentifier") == "com.lemons.voce"
                 and int(info.get("CFBundleVersion", 0)) >= 2
                 and subprocess.run(["/usr/bin/open", "-g", str(app)], timeout=5).returncode == 0):
-            return "Voce.app disponibile. Se è in pausa, attiva il microfono dalla capsula o con Ctrl+Opzione+Spazio."
+            return "Voce.app disponibile. Se è in pausa, attiva il microfono dal menu di Voce o con Ctrl+Opzione+Spazio."
     except (OSError, ValueError, TypeError, plistlib.InvalidFileException, subprocess.TimeoutExpired):
         pass
     subprocess.run(["/usr/bin/open", "-a", "Safari", f"http://127.0.0.1:{PORTA}"], check=True)

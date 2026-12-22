@@ -185,6 +185,7 @@ import ServiceManagement
     let phoneItem = NSMenuItem(title: "Chiama dal telefono…", action: #selector(usePhone), keyEquivalent: "")
     let awakeItem = NSMenuItem(title: "Resta sveglio per il telefono (a corrente)", action: #selector(toggleAwake), keyEquivalent: "")
     let behindItem = NSMenuItem(title: "Blocca il Mac quando lascio Sill da fuori casa", action: #selector(toggleBehind), keyEquivalent: "")
+    let capsuleItem = NSMenuItem(title: "Mostra la capsula quando serve", action: #selector(toggleCapsule), keyEquivalent: "")
     let forgetItem = NSMenuItem(title: "Dimentica i telefoni abbinati", action: #selector(forgetPhones), keyEquivalent: "")
     let dictationItem = NSMenuItem(title: "Dettatura · tieni ⌃ o due tocchi", action: #selector(toggleDictation), keyEquivalent: "")
     let liveItem = NSMenuItem(title: "Scrivi mentre parlo", action: #selector(toggleLive), keyEquivalent: "")
@@ -237,8 +238,8 @@ import ServiceManagement
         capsule.expand = { [weak self] in self?.show() }
         capsule.hush = { [weak self] in self?.conversation?.audio.silence() }
         shortcut = Shortcut { [weak self] in self?.toggleMic() }
-        if UserDefaults.standard.bool(forKey: "hideCapsule") { show() }
-        else { capsule.orderFrontRegardless() }
+        capsule.banned = UserDefaults.standard.bool(forKey: "hideCapsule")
+        if capsule.banned { show() }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -306,7 +307,9 @@ import ServiceManagement
         settings.addItem(behindItem)
         forgetItem.target = self
         settings.addItem(forgetItem)
-        add(settings, "Mostra / nascondi capsula", #selector(toggleCapsule))
+        capsuleItem.target = self
+        capsuleItem.toolTip = "Compare per una conversazione, una dettatura o un messaggio, poi sparisce."
+        settings.addItem(capsuleItem)
         settings.addItem(.separator())
         add(settings, "Prova audio", #selector(testVoice))
         add(settings, "Riconnetti", #selector(reconnect))
@@ -360,9 +363,10 @@ import ServiceManagement
         if window.isVisible && NSApp.isActive { window.orderOut(nil) } else { show() }
     }
     @objc func toggleCapsule() {
-        if capsule.isVisible { capsule.orderOut(nil) }
-        else { capsule.position(); capsule.orderFrontRegardless() }
-        UserDefaults.standard.set(!capsule.isVisible, forKey: "hideCapsule")
+        capsule.banned.toggle()
+        if !capsule.banned { capsule.position() }
+        UserDefaults.standard.set(capsule.banned, forKey: "hideCapsule")
+        render()
     }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func sleeping() { phone.hangUp("Il Mac va in stop."); requestMic(false) }
@@ -382,22 +386,25 @@ import ServiceManagement
                 : name == "transcribing" ? "Trascrivo…" : nil
             let changed = title != self.dictating
             self.dictating = title
-            self.activity = name == "recording" || name == "latched" ? "input" : name == "transcribing" ? "ready" : "off"
+            self.capsule.dictates = name == "recording" || name == "latched"
+            if changed && name == "recording" && self.notice != Dictation.trustNotice { self.notice = nil }       // read by now
+            self.activity = self.capsule.dictates ? "input" : name == "transcribing" ? "ready" : "off"
             self.amplitude = level
             // The level arrives twelve times a second: only the capsule follows it, the menu changes with the state.
             if changed { self.render() }
             else { self.capsule.update(self.label, activity: self.activity, wantsMic: self.conversing, level: level, dictating: true) }
         }
         dictation.writesLive = { UserDefaults.standard.object(forKey: "liveDictation") as? Bool ?? true }
-        dictation.onWords = { [weak self] in self?.capsule.caption($0, final: false) }
+        dictation.onWords = { [weak self] in self?.capsule.words($0) }
         dictation.onText = { [weak self] text in
             self?.notice = nil
             self?.history.dictated(text, show: true)
-            self?.capsule.caption(text, final: true)
         }
+        // Said for as long as it takes to read it. A missing permission stays: without it there is no dictation.
         dictation.onNotice = { [weak self] message in
             Trace.write("notice: " + message.prefix(40))
-            self?.notice = message
+            if message == Dictation.trustNotice || self?.capsule.banned == true { self?.notice = message }
+            else { self?.capsule.caption(message, final: true, accent: true, seconds: 4) }
             self?.render()
         }
         dictation.onKept = { [weak self] in self?.capsule.caption($0, final: true, accent: true) }
@@ -467,8 +474,8 @@ import ServiceManagement
     func phoneLeft() {
         state.phone = false
         dropConversation()
-        capsule.caption("Chiamata finita", final: true, accent: true)
         requestMic(false)
+        capsule.caption("Chiamata finita", final: true, accent: true)
     }
     func dropConversation() {
         conversation?.stop()
@@ -490,6 +497,7 @@ import ServiceManagement
         triedRecovery = false
         state.requestMic(on)
         if !on {
+            capsule.caption("", final: true)
             launchWhenOffline = false
             talk.on = false
             handsBack()
@@ -519,6 +527,10 @@ import ServiceManagement
             let granted = phone.calling ? true : await AVCaptureDevice.requestAccess(for: .audio)
             guard ticket == activation && state.canStart else { return }
             guard granted else { fail("Consenti il microfono a Voce in Impostazioni di Sistema."); return }
+            // Dictation left open with two taps: what was said is written, and nothing of it stays on the capsule.
+            dictation.finish()
+            dictating = nil
+            capsule.dictates = false
             let c = Conversation(audio: phone.audio)
             conversation = c
             c.pushToTalk = phone.calling ? phone.muted : talk.on
@@ -783,12 +795,13 @@ import ServiceManagement
             try? FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
             try? status.write(to: dir.appendingPathComponent("status.txt"),atomically:true,encoding:.utf8)
         }
-        // At rest the capsule is a dot, in the colour of dictation when a press of the key would be heard.
-        capsule.dotColor = dictation.enabled && dictation.ready && state.earsReady ? Capsule.dictation : .lightGray
-        capsule.resting = activity == "off" && dictating == nil && notice == nil && !waitingForLaunch
+        // With dictation alone the capsule is there while the key is held and goes with it, without waiting for the text.
+        let rest = (dictating == nil ? activity == "off" : !capsule.dictates) && notice == nil && !waitingForLaunch
             && !launchWhenOffline && !(conversing && state.reachable)
             && !(dictation.enabled && !dictation.ready)   // a missing permission must stay readable
+        if rest { capsule.resting = true }              // away before its words change, back after
         capsule.update(label, activity: activity, wantsMic: conversing, level: amplitude, dictating: dictating != nil)
+        capsule.resting = rest
         let symbol = activity == "off" ? "mic.slash.fill" : activity == "output" ? "speaker.wave.2.fill" : "waveform"
         item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         item.button?.toolTip = label
@@ -800,6 +813,7 @@ import ServiceManagement
         forgetItem.isHidden = !phone.paired
         awakeItem.isHidden = !phone.paired
         awakeItem.state = phone.reachable ? .on : .off
+        capsuleItem.state = capsule.banned ? .off : .on
         behindItem.isHidden = !phone.paired
         behindItem.state = phone.closesBehind ? .on : .off
         micItem.title = conversing ? "Spegni Voce" : "Accendi Voce"
@@ -825,7 +839,7 @@ import ServiceManagement
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !state.reachable && !waitingForLaunch { requestMic(true) }
-        if !capsule.isVisible { show() }
+        if capsule.banned { show() }        // voce_apri comes through here too: no window in front of whoever is working
         return true
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
