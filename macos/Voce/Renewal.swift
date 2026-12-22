@@ -12,10 +12,11 @@ struct Renewal {
     // `free`: the Mac is unlocked and nobody is speaking. A month after the end nobody is using the app any more.
     mutating func due(until: Date?, free: Bool, now: Date = Date()) -> Bool {
         guard free, let left = until?.timeIntervalSince(now), left < 6 * Self.day, left > -30 * Self.day,
-              now.timeIntervalSince(tried) > (last == .failed || last == .account ? 6 * 3600 : 600) else { return false }
-        tried = now
+              now.timeIntervalSince(tried) > (last == nil || last == .away || last == .locked ? 600 : 6 * 3600) else { return false }
+        began(now: now)
         return true
     }
+    mutating func began(now: Date = Date()) { tried = now }
 
     // What to tell after a try that nobody asked for: at once if only the user can do it, or when time is running out.
     mutating func ended(_ outcome: Outcome, until: Date?, now: Date = Date()) -> String? {
@@ -59,7 +60,7 @@ struct Renewal {
     }
 
     func tick(free: Bool) { if !running && rule.due(until: until, free: free) { run() } }
-    func now() { asked = true; run() }
+    func now() { asked = true; rule.began(); run() }
 
     private func run() {
         guard !running, let root = Bundle.main.object(forInfoDictionaryKey: "SourceRoot") as? String else { return }

@@ -798,6 +798,13 @@ precondition(renewal.ended(.away, until: sevenDays, now: noon + 130 * hour)!.con
 precondition(renewal.ended(.away, until: sevenDays, now: noon + 170 * hour)!.contains("è scaduta") && !renewal.due(until: sevenDays, free: true, now: noon + 40 * 24 * hour))
 var signedOut = Renewal()
 precondition(signedOut.ended(.account, until: sevenDays, now: noon)!.contains("Xcode") && signedOut.ended(.done, until: sevenDays, now: noon + 48 * hour) == nil)
+// Apple may give the same permit again; and a try asked for by hand counts as one.
+var again = Renewal()
+let late = noon + 2 * 24 * hour
+precondition(again.due(until: sevenDays, free: true, now: late) && again.ended(.done, until: sevenDays, now: late) == nil)
+precondition(!again.due(until: sevenDays, free: true, now: late + hour) && again.due(until: sevenDays, free: true, now: late + 7 * hour))
+again.began(now: late + 20 * hour)
+precondition(again.ended(.failed, until: sevenDays, now: late + 20 * hour) == nil && !again.due(until: sevenDays, free: true, now: late + 21 * hour))
 print("OK: the permit of the app on the phone, every day and quietly")
 // Steady noise from the first moment: without the floor a phrase starts and never ends.
 func phrases(_ floor: Bool) -> (Int, Bool) {
