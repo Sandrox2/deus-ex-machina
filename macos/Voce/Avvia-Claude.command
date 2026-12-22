@@ -11,4 +11,5 @@ if [[ "$1" != "--nuova" ]] && /usr/bin/curl --noproxy '*' -sf --max-time 2 http:
     echo "Voce ha già una sessione attiva."
     exit 0
 fi
-exec claude 'Attiva la skill voce, chiama voce_apri e resta su voce_ascolta. Uso Voce.app. A ogni saluto o prova del microfono rispondi brevemente con voce_rispondi. Chiudi solo su richiesta esplicita.'
+# A spoken conversation wants quick answers: a lighter model at medium effort.
+exec claude --model sonnet --effort medium 'Attiva la skill voce, chiama voce_apri e resta su voce_ascolta. Uso Voce.app. A ogni saluto o prova del microfono rispondi brevemente con voce_rispondi. Chiudi solo su richiesta esplicita.'
