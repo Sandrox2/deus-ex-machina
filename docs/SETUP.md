@@ -7,6 +7,7 @@ Use one installation per person on an Apple Silicon Mac. The microphone page and
 - Install [Claude Code](https://claude.com/claude-code) and sign in. Check that `claude --version` works.
 - Install [uv](https://docs.astral.sh/uv/) and Python 3.11 or later. Run `uv --version` and `python3 --version`.
 - Install Cua Driver in `/Applications/CuaDriver.app`. The development Mac uses 0.73.7. Review its Accessibility and Screen Recording permissions in macOS System Settings.
+- Permissions asked by macOS when they are first needed. Voce.app: **Microphone**, and **Accessibility** for dictation, push to talk and Escape twice. The terminal that runs Claude Code: **Accessibility** and **Automation** (System Events, Safari), so that Claude knows what is in front of you when you speak, and **Screen Recording** for the picture of the screen. Without them voice still works, and what cannot be read is left out of what Claude is told.
 - Use [Voce.app](MAC.md) or Safari for the microphone. The first run downloads Python dependencies and, with local transcription, the Parakeet model. The microphone page loads pinned VAD and ONNX libraries from jsDelivr.
 - For the default experience, use your own TypeSafe key for Jev and ElevenLabs key for speech. Without Jev, unrecognized commands fall back to Claude. The Mac can speak when cloud voices are unavailable. Gemini is optional.
 
@@ -60,7 +61,7 @@ src/hands/cua-mani stato
 python3 scripts/check_mcp.py
 ```
 
-The check requests MCP initialization and tool discovery. It never clicks, types or opens the microphone. Look for `voce_apri`, `voce_ascolta`, `voce_rispondi` and the Mani tools `list_windows`, `get_window_state` and `run_steps`.
+The check requests MCP initialization and tool discovery. It never clicks, types or opens the microphone. Look for `voce_apri`, `voce_ascolta`, `voce_rispondi` and the Mani tools `guarda`, `list_windows`, `get_window_state` and `run_steps`.
 
 1. In Claude Code, type *“Parliamo a voce”*.
 2. In Voce.app, wait for the listening indicator. In Safari, click **Parla** and allow microphone access. If Parakeet is still loading, wait for the first download and try again.
@@ -70,7 +71,7 @@ The check requests MCP initialization and tool discovery. It never clicks, types
 
 ## Choose the language and who transcribes
 
-Each finished phrase is transcribed by one engine, never two in a row. Which one depends on the language, chosen from **Lingua** in the Voce menu and kept across restarts. `lingua` in `config/config.json` sets the first value.
+Each finished phrase is transcribed by one engine, never two in a row. Which one depends on the language, chosen from *Impostazioni › Trascrizione* in the Voce menu and kept across restarts; each row there reads engine, place, language. Dictation always uses Parakeet on your Mac. `lingua` in `config/config.json` sets the first value.
 
 | Language | Engine | Time a phrase | Notes |
 |---|---|---|---|
@@ -94,6 +95,8 @@ Parakeet writes the words in the capsule while you speak whatever the language, 
 
 - The microphone page sends audio to the local speech service on `127.0.0.1:8771`. With a cloud engine for a fixed language that service sends each finished phrase, never a partial one, to the chosen provider, with the `parole` list. Whisper is an optional local second reading, in Italian, of phrases up to four seconds and of longer ones that look like another language: Parakeet picks the language by itself and gets it wrong on short phrases. It requires the configured model file and whisper.cpp (`brew install whisper-cpp`). The speech service keeps `whisper-server` loaded on `127.0.0.1:8772`, about 1.7 GB of memory with the large-v3-turbo model, and stops it when it stops. Without the model nothing changes. List names and acronyms you say often under `parole` in `config/config.json` and the second reading spells them correctly.
 - A partial transcript can reach Jev before a final phrase matches a local rule. Jev also receives the frontmost app name and configured choices such as page titles and aliases. The optional Gemini router receives text if enabled. Claude handles requests forwarded to the session. ElevenLabs or Gemini TTS receives text to speak.
+- What Claude sees of the screen. With every phrase it receives one line: the app in front, its window, the Safari tab (site and path), the focused element, the selected text (300 characters at most), the other visible apps and, when you ask to open something by name, up to four elements on screen with that name. Working with Mani it can read any window it needs, including one behind, as text and as a picture of that window. It gets a picture of the whole screen, with everything visible on it, when you ask it to look, after each step while it follows you, or when it calls `guarda` with an image to check something. All of it goes to your own Claude Code session, like the rest of the conversation. Voce keeps none of it on disk; Claude Code keeps its own transcript of the session, pictures included, under `~/.claude/projects`.
+- Dictation is transcribed on your Mac, reaches no Claude session and is not written to the service log. The last fifty stay in `~/Library/Application Support/com.lemons.voce/dettati.json`, readable by you only, until you delete them from the **Dettati** tab.
 - `cua-mani` starts the driver in standard mode: Mani can operate any app the macOS permissions allow, including Terminal, Messages and Spark. The bridge asks for a confirmation before steps that cannot be undone. To limit the apps, start the driver with `--permission-mode bounded` and a manifest like `config/manifest-mani.example.yaml`. Direct AppleScript and macOS commands use separate OS permissions. Skill instructions about read-only access are behavioral rules.
 - The local log `data/voce_registro.jsonl` can contain transcripts and replies. The latency report prints aggregate timings. Keep raw logs private. Configuration and data files are ignored by Git.
 - Off until you pair a phone: [calls from the phone](PHONE.md#who-can-call) carry the microphone, the answers and the picture of the screen between the two devices, inside your Tailscale network. Pairing makes the Mac's name in that network public, in the certificate logs.
@@ -101,6 +104,6 @@ Parakeet writes the words in the capsule while you speak whatever the language, 
 
 ## Updating
 
-Use the [Mac release procedure](MAC.md#build-and-install) on each Mac. Finish the current conversation before updating. Restart Claude Code for MCP and skill changes. Parakeet is a separate process that loads the router and local rules at startup. Restart that service after Python changes, or reboot when convenient. Reload Safari after HTML changes.
+Use the [Mac release procedure](MAC.md#build-and-install) on each Mac. Finish the current conversation before updating. In the Claude Code sessions already open, reconnect *voce* and *mani* from `/mcp` to load the new code; a new session has everything. Parakeet is a separate process that loads the router and local rules at startup. Restart that service after Python changes, or reboot when convenient. Reload Safari after HTML changes.
 
 With both services running, use `python3 scripts/version.py --services` to compare their loaded Python sources to this checkout. A missing fingerprint indicates a service from before 0.3.1. The check reads local status endpoints without sending audio or consuming replies.

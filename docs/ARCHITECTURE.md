@@ -1,6 +1,6 @@
 # Architecture
 
-Five parts, each tunable on its own: `ears/`, `voice/`, `router/`, `hands/`, `eyes/`. `src/config.py` is shared. Modules import each other by name: every entry file adds the four folders to `sys.path`, so each also runs as a standalone `uv run --script`.
+Five parts, each tunable on its own: `ears/`, `voice/`, `router/`, `hands/`, `eyes/`. `src/config.py` is shared. Modules import each other by name: every entry file adds the folders it needs to `sys.path`, so each also runs as a standalone `uv run --script`.
 
 ## Life of a phrase
 
@@ -118,7 +118,7 @@ Earlier logs marked both ready and unfinished matches as `anticipata`. They cann
 2. Free text (a Google query, a tab keyword) enters scripts as an argument, never as code.
 3. The Safari tab holding the mic is never closed, reloaded or navigated by commands.
 4. When in doubt, the phrase goes to Claude: any router error, timeout or low confidence falls back to it.
-5. Cua Driver runs in standard mode, with no list of allowed apps or tools. The Mani bridge stops steps that cannot be undone until the user confirms, delivers in the background any foreground gesture aimed at a window that is not in front, and refuses everything while `~/.cua-driver/mani.off` exists. It also adds two things to the driver's answers: the note of an app from `skills/mani/app/<bundle id>.md` the first time the app is touched, and, when a batch ends by typing with nothing reading it back, whether a field of that window holds the text (a few characters, or a text ended by a new line, prove nothing and are reported as such). Direct macOS commands are governed separately by system permissions.
+5. Cua Driver runs in standard mode, with no list of allowed apps or tools. The Mani bridge stops, until the user confirms, the steps that cannot be undone when it recognises them by the name of the element or menu item, or by the shortcut (Spark, Messages, Finder); a click by coordinates, or on an element it has not read, goes through, and only the instructions to Claude cover it. It delivers in the background any foreground gesture aimed at a window that is not in front, and refuses everything while `~/.cua-driver/mani.off` exists. It also adds two things to the driver's answers: the note of an app from `skills/mani/app/<bundle id>.md` the first time the app is touched, and, when a batch ends by typing with nothing reading it back, whether a field of that window holds the text (a few characters, or a text ended by a new line, prove nothing and are reported as such). Direct macOS commands are governed separately by system permissions.
 
 ## Data on disk
 

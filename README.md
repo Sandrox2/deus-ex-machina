@@ -14,13 +14,25 @@ Deus ex Machina connects a live microphone, a streaming voice and control of Mac
 
 ## Voce for macOS
 
-Open **Voce.app** to launch Claude Code in a Terminal tab and start native audio. The transcript window can stay closed. The menu shows the installed Git commit.
+Open **Voce.app** and turn its switch on: if no session has voice yet, Claude Code starts in a Terminal tab and listens. With the switch off the app stays open for dictation. The transcript window can stay closed. The menu shows the installed Git commit.
 
-<img src="docs/capsule.png" alt="Voce waiting, listening with a live caption, speaking, paused during a call and switched off" width="420">
+<img src="docs/capsule.png" alt="The capsule in a conversation: listening, a live caption, Claude working, Claude speaking, push to talk, following you, a change of audio device. And the rest: dictation, a pause during a call, Claude not listening, a session to open, no microphone signal, no microphone, switched off" width="760">
 
-The switch in the capsule turns voice on and off: off means no listening and no speech. Mani, with its eyes (`guarda`, the scene and a picture of the screen), keeps working for any Claude session, with or without voice, and has its own emergency stop in the menu. **Control + Option + Space** flips it from any app. The capsule shows your live microphone level and what it understood as you speak, turns purple when Claude works or speaks, and pauses by itself while another app is using the microphone for a call. Click the speech bubble for the conversation. The macOS app and Safari share the same local voice service.
+The switch in the capsule, or **Control + Option + Space** from any app, turns voice on and off: off means no listening and no speech. The capsule shows your live microphone level and what it understood as you speak, and pauses by itself while another app is using the microphone for a call. Click the speech bubble for the conversation. The macOS app and Safari share the same local voice service.
 
-Between a phrase and the next the Claude session is idle, not stuck waiting: you can type in it, and speaking wakes it up. With several windows open, the menu passes the voice from one to another. Say *“guarda lo schermo”* (“look at the screen”) and Claude sees it at once, or *“seguimi”* (“follow me”) and it watches what you do step by step. With no conversation open, hold Control and dictate: the words are written in any app while you speak.
+### What you can do
+
+| | |
+|---|---|
+| **Dictate in any app** | With no conversation open, hold Control and speak: the words are written where the cursor is while you say them, and corrected as the sentence goes on. Two taps leave it open, one more ends it. |
+| **Talk in a noisy place** | In a conversation, hold Control while you speak: from then on Voce hears only that. Two taps of Control go back to listening all the time. |
+| **See whose turn it is** | **Claude lavora**: Claude is working. **In ascolto**: it waits for you; after twenty seconds the session goes idle (Claude Code 2.1.304 or later), so you can type in it, and speaking wakes it up. **Claude non ascolta**: nobody would hear you, write *voce* in that window. |
+| **Move the voice** | With several Claude windows open, one click in the menu passes the voice to another that is waiting for it in the background. In any other, write *voce*. |
+| **Show Claude the screen** | *“Guarda lo schermo”* (“look at the screen”) sends the picture together with your phrase. After *“seguimi”* (“follow me”) Claude watches what you do step by step and speaks only when it helps. *“Basta”* (“enough”) ends it. |
+| **Stop** | In a conversation, Escape twice: the voice stops, the phrase you were saying is dropped and Claude’s hands stay still until your next one. Claude reads *Fermati* (“stop”) as soon as it checks for new phrases; a command it has already started is not cut off. |
+| **Use the Mac without voice** | Mani, the hands and eyes, work in every Claude session, spoken or typed. They work behind the window you are using, without waiting for you to stop. Claude is told to ask before a step that cannot be undone, such as sending or paying, and the ones that can be recognised by name are blocked until you say yes; a click by position on the screen is not recognised. *Mani: controllo del Mac* in the menu is the emergency stop. |
+
+How each one behaves, with its limits, is in the [guide to Voce](docs/MAC.md).
 
 [Build Voce.app](docs/MAC.md) · [See the latest changes](CHANGELOG.md)
 
@@ -30,16 +42,17 @@ Away from the desk, the same conversation works from an iPhone, over your own Ta
 
 ## What we built
 
-The first version had **2,148 lines of runtime code, two MCP servers, two skills and four components**.
+The first version had **2,148 lines of runtime code, two MCP servers, two skills and four components**. The eyes came later.
 
 | Component | What it does | Technology |
 |---|---|---|
-| 👂 [Ears](src/ears/) | Detects when you speak and transcribes your voice on your Mac | Native audio detector or Silero in Safari, Parakeet, MLX |
+| 👂 [Ears](src/ears/) | Detects when you speak, transcribes your voice on your Mac and writes dictation as you talk | Native audio detector or Silero in Safari, Parakeet, MLX |
+| 👀 [Eyes](src/eyes/) | Tells Claude what is on screen when you speak, sends a picture when you ask and follows you step by step | AppleScript, Cua Driver, macOS screen capture |
 | 🗣️ [Voice](src/voice/) | Streams Claude’s answer and stops playback when you interrupt | ElevenLabs, optional Gemini TTS, macOS speech |
 | 🧠 [Router](src/router/) | Chooses how to handle each request and starts preparing a decision while you speak | Local rules, Jev, Claude Code |
 | 🙌 [Hands](src/hands/) | Inspects windows, clicks, types and uses native Mac commands | Cua Driver, AppleScript, macOS |
 
-**MCP servers give Claude tools. Skills teach Claude when to use them.** The [Voce skill](skills/voce/SKILL.md) keeps the conversation going, checks for corrections and skips spoken acknowledgements after visible actions. The [Mani skill](skills/mani/SKILL.md) teaches Claude how to select a window, perform a gesture and check the result.
+**MCP servers give Claude tools. Skills teach Claude when to use them.** The [Voce skill](skills/voce/SKILL.md) keeps the conversation going, checks for corrections and skips spoken acknowledgements after visible actions. The [Mani skill](skills/mani/SKILL.md) teaches Claude how to select a window, perform a gesture and check the result. What is true of one app only, such as Notes or Notion, is a [short note](skills/mani/app/) that arrives when Claude touches that app.
 
 The repository includes the Voce MCP server and the launcher and bridge of the Mani MCP server. [Cua Driver](https://github.com/trycua) provides the Mani server executable and is installed separately.
 
@@ -75,7 +88,7 @@ These are illustrative times for individual steps. A full turn also includes det
 
 Imagine saying *“Portami sulla pipeline…”* and pausing. The Mac has already transcribed part of the sentence. Jev can start choosing a destination during that pause. If you finish with *“…anzi, aspetta”* (“actually, wait”), the earlier choice is discarded.
 
-Only the **router** gets this head start. Claude Code receives the final request. Jev can prepare a choice, but it never clicks or types from a partial transcript. Live dictation in Notes is a separate feature that can write stable words as you speak.
+Only the **router** gets this head start. Claude Code receives the final request. Jev can prepare a choice, but it never clicks or types from a partial transcript. A first command that is already complete and easy to correct, such as *“Apri YouTube e…”*, runs through the local rules while you are still speaking. Dictation is separate: it writes the words that have settled, wherever the cursor is or in Notes by voice.
 
 The router now sends clear questions, corrections and longer requests straight to Claude. If Jev is still deciding when a command arrives, the default path waits at most another 600 ms for that choice.
 
@@ -117,25 +130,27 @@ Start a new Claude Code session, type **“Parliamo a voce”**, then speak in V
 
 Each person installs their own copy on their Mac, signs in to their own Claude Code account and chooses their own voice, sites, Notion pages and permitted apps. The repository is public: keep credentials, recordings, logs and personal workspace files out of it.
 
-By default microphone audio is transcribed locally. With cloud transcription each finished phrase goes to the service you choose. Jev can receive partial or final text and the frontmost app name. Claude receives requests that need its help. External speech providers receive answers for synthesis. The [privacy notes](docs/SETUP.md#privacy-and-permissions) explain what stays on disk and which settings to review.
+By default microphone audio is transcribed locally. With cloud transcription each finished phrase goes to the service you choose. Jev can receive partial or final text and the frontmost app name. Claude receives requests that need its help, each with a line on what is on screen, and pictures of the screen when you ask it to look or to follow you, or when it checks something while working on the Mac. External speech providers receive answers for synthesis. The [privacy notes](docs/SETUP.md#privacy-and-permissions) explain what stays on disk and which settings to review.
 
 ## Repository map
 
 ```text
 deus-ex-machina/
 ├── src/
-│   ├── ears/       # Local speech recognition
+│   ├── ears/       # Local speech recognition and live dictation
+│   ├── eyes/       # What is on screen, and following you step by step
 │   ├── voice/      # Voce MCP server and Safari microphone page
 │   ├── router/     # Rules, early decisions and fallback
-│   ├── hands/      # Mani launcher, window checks and Mac actions
+│   ├── hands/      # Mani launcher and bridge, window checks and Mac actions
 │   └── config.py   # Per-user settings
-├── macos/Voce/     # Native audio and desktop controls
+├── macos/Voce/     # Native audio, capsule, menu and dictation
+├── ios/            # The iPhone app for calls
 ├── skills/
-│   ├── mani/       # How Claude operates the Mac
+│   ├── mani/       # How Claude operates the Mac, with a note for each app
 │   └── voce/       # How Claude conducts a conversation
 ├── config/         # Examples only
-├── scripts/        # Installation, MCP checks and latency reports
-├── tests/          # Offline routing, setup and browser tests
+├── scripts/        # Installation, releases, MCP checks and latency reports
+├── tests/          # Offline routing, setup, app, phone and browser tests
 └── docs/           # Setup and technical details
 ```
 
