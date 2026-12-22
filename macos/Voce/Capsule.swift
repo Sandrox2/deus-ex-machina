@@ -81,29 +81,14 @@ final class Toggle: NSControl {
     override func accessibilityPerformPress() -> Bool { sendAction(action, to: target) }
 }
 
-// The capsule's background. It tells the panel when the pointer comes and goes: at rest the capsule is a dot,
-// and it opens under the pointer.
-final class Surface: NSView {
-    var hover: ((Bool) -> Void)?
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                       owner: self, userInfo: nil))
-    }
-    override func mouseEntered(with event: NSEvent) { hover?(true) }
-    override func mouseExited(with event: NSEvent) { hover?(false) }
-}
-
 final class Capsule: NSPanel {
     static let dictation = NSColor(srgbRed: 0.24, green: 0.80, blue: 0.74, alpha: 1)   // not the orange of a conversation
-    static let small: CGFloat = 18
-    // Nothing is happening: a dot, out of the way. It opens for a conversation, a dictation, a message, or the pointer.
-    var resting = false { didSet { if resting != oldValue { layoutText() } } }
-    var dotColor = NSColor.lightGray { didSet { dot.layer?.backgroundColor = dotColor.cgColor } }
-    private let dot = NSView(frame: NSRect(x: 5, y: 5, width: 8, height: 8))
-    private var hovering = false
-    private var openUntil = Date.distantPast
+    // Nothing is happening: not on the screen at all. It comes for a conversation, a dictation or a message.
+    var resting = true { didSet { if resting != oldValue { layoutText() } } }
+    var banned = false { didSet { layoutText() } }       // the person wants it never
+    // Dictation: the key is down, or it was left open. When that changes old words go; what is said afterwards has its time.
+    var dictates = false { didSet { if dictates != oldValue { caption("", final: true) } } }
+    func words(_ heard: String) { if dictates { caption(heard, final: false) } }
     let text = NSTextField(labelWithString: "")
     let meter = Meter(frame: NSRect(x: 18, y: 10, width: 40, height: 26))
     let power = Toggle(frame: NSRect(x: 182, y: 13, width: 36, height: 20))
@@ -129,24 +114,10 @@ final class Capsule: NSPanel {
         hidesOnDeactivate = false
         isMovableByWindowBackground = true
         isReleasedWhenClosed = false
+        animationBehavior = .none                        // gone the moment it is not needed
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        let surface = Surface(frame: rect)
+        let surface = NSView(frame: rect)
         surface.autoresizesSubviews = false
-        surface.hover = { [weak self] inside in
-            guard let self else { return }
-            self.hovering = inside
-            if !inside {
-                // Stay open a moment after the pointer leaves, so that reaching for the switch is not a chase.
-                self.openUntil = Date().addingTimeInterval(0.8)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in self?.layoutText() }
-            }
-            self.layoutText()
-        }
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 4
-        dot.layer?.backgroundColor = dotColor.cgColor
-        dot.isHidden = true
-        surface.addSubview(dot)
         surface.wantsLayer = true
         surface.layer?.backgroundColor = NSColor(srgbRed: 0.075, green: 0.075, blue: 0.085, alpha: 0.97).cgColor
         surface.layer?.borderWidth = 0.8
@@ -185,23 +156,17 @@ final class Capsule: NSPanel {
     }
     // What Voce understood, while you speak and for a moment after. An empty text clears it.
     // accent: not what was heard but what is being acted on, in the colour of the capsule.
-    func caption(_ heard: String, final: Bool, accent: Bool = false) {
+    func caption(_ heard: String, final: Bool, accent: Bool = false, seconds: Double? = nil) {
         caption = heard.isEmpty ? nil : heard
         self.accent = accent && caption != nil
-        captionEnds = Date().addingTimeInterval(final ? 2.5 : 6)
+        let time = seconds ?? (final ? 2.5 : 6)
+        captionEnds = Date().addingTimeInterval(time)
         layoutText()
+        if caption != nil { DispatchQueue.main.asyncAfter(deadline: .now() + time + 0.02) { [weak self] in self?.layoutText() } }
     }
     private func layoutText() {
         if caption != nil && Date() > captionEnds { caption = nil; accent = false }
-        let compact = resting && caption == nil && !hovering && Date() >= openUntil
-        for view in [text, meter, power, bubble] as [NSView] { view.isHidden = compact }
-        dot.isHidden = !compact
-        contentView?.layer?.cornerRadius = compact ? Self.small / 2 : 23
-        if compact {
-            let rect = NSRect(x: frame.midX - Self.small / 2, y: frame.maxY - Self.small, width: Self.small, height: Self.small)
-            if frame != rect { setFrame(rect, display: true) }
-            return
-        }
+        guard !banned, !resting || caption != nil else { return orderOut(nil) }
         let shown = caption ?? heading
         let font = NSFont.systemFont(ofSize: 13.5, weight: caption == nil ? .medium : .regular)
         let color = caption == nil ? NSColor.white : accent ? NSColor(srgbRed: 1, green: 0.53, blue: 0.23, alpha: 1)
@@ -220,9 +185,9 @@ final class Capsule: NSPanel {
         text.frame = NSRect(x: 68, y: 13, width: width - 156, height: 20)
         power.frame.origin.x = width - 84
         bubble.frame.origin.x = width - 40
-        guard abs(frame.width - width) > 1 || frame.height != 46 else { return }
-        // Anchored to its top edge: the dot and the open capsule hang from the same point.
-        let rect = NSRect(x: frame.midX - width/2, y: frame.maxY - 46, width: width, height: 46)
+        let rect = NSRect(x: frame.midX - width/2, y: frame.minY, width: width, height: 46)
+        guard isVisible else { setFrame(rect, display: true); return orderFrontRegardless() }
+        guard abs(frame.width - width) > 1 else { return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.12
             animator().setFrame(rect, display: true)

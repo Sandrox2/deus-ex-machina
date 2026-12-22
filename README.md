@@ -14,11 +14,11 @@ Deus ex Machina connects a live microphone, a streaming voice and control of Mac
 
 ## Voce for macOS
 
-Open **Voce.app** and turn its switch on: if no session has voice yet, Claude Code starts in a Terminal tab and listens. With the switch off the app stays open for dictation. The transcript window can stay closed. The menu shows the installed Git commit.
+Open **Voce.app** and choose *Accendi Voce* in its menu: if no session has voice yet, Claude Code starts in a Terminal tab and listens. With voice off the app stays open for dictation, and nothing of it is on the screen until you hold the key. The transcript window can stay closed. The menu shows the installed Git commit.
 
-<img src="docs/capsule.png" alt="The capsule in a conversation: listening, a live caption, Claude working, Claude speaking, push to talk, following you, a change of audio device. And the rest: dictation, a pause during a call, Claude not listening, a session to open, no microphone signal, no microphone, switched off" width="760">
+<img src="docs/capsule.png" alt="The capsule in a conversation: listening, a live caption, Claude working, Claude speaking, push to talk, following you, a change of audio device. And the rest: dictation, a pause during a call, Claude not listening, a session to open, no microphone signal, no microphone" width="760">
 
-The switch in the capsule, or **Control + Option + Space** from any app, turns voice on and off: off means no listening and no speech. The capsule shows your live microphone level and what it understood as you speak, and pauses by itself while another app is using the microphone for a call. Click the speech bubble for the conversation. The macOS app and Safari share the same local voice service.
+The menu, or **Control + Option + Space** from any app, turns voice on and off, and so does the switch in the capsule while a conversation is on: off means no listening and no speech. The capsule shows your live microphone level and what it understood as you speak, and pauses by itself while another app is using the microphone for a call. Click the speech bubble for the conversation. The macOS app and Safari share the same local voice service.
 
 ### What you can do
 

@@ -1,4 +1,4 @@
-import Foundation
+import Cocoa
 for path in ["http://127.0.0.1:18770", "http://127.0.0.1:18770/", "http://127.0.0.1:18770/index.html"] {
     precondition(Connection.trusted(URL(string: path)))
 }
@@ -431,3 +431,34 @@ func phrases(_ floor: Bool) -> (Int, Bool) {
 }
 precondition(phrases(false) == (0, true) && phrases(true) == (1, false))
 print("OK: phone speech, resumed replies, phantom words, steady noise")
+
+// The capsule is on the screen only while something is going on. Far from the screen here: nobody sees it.
+_ = NSApplication.shared
+let capsule = Capsule()
+capsule.setFrameOrigin(NSPoint(x: -9000, y: -9000))
+func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+capsule.update("Tieni ⌃ per dettare", activity: "off", wantsMic: false, level: 0)
+precondition(!capsule.isVisible)
+capsule.dictates = true; capsule.resting = false                               // the key goes down
+capsule.words("Ci vediamo giovedì")
+precondition(capsule.isVisible && capsule.text.stringValue == "Ci vediamo giovedì")
+capsule.dictates = false; capsule.resting = true                               // and up: gone at once, and late words do not bring it back
+precondition(!capsule.isVisible)
+capsule.words("Ci vediamo giovedì alle dieci")
+capsule.update("Trascrivo…", activity: "ready", wantsMic: false, level: 0, dictating: true)
+precondition(!capsule.isVisible)
+capsule.caption("Testo negli appunti", final: true, accent: true, seconds: 0.1) // what has to be read has its moment, then goes by itself
+capsule.dictates = false; capsule.resting = true
+precondition(capsule.isVisible && capsule.text.stringValue == "Testo negli appunti")
+wait(0.2)
+precondition(!capsule.isVisible)
+capsule.caption("Testo negli appunti", final: true, seconds: 60)
+capsule.dictates = true; capsule.resting = false                               // the next dictation does not find the old message
+precondition(capsule.text.stringValue == "Trascrivo…")
+capsule.banned = true
+precondition(!capsule.isVisible)
+capsule.words("Ci vediamo"); capsule.resting = true; capsule.resting = false
+precondition(!capsule.isVisible)
+capsule.banned = false
+precondition(capsule.isVisible)
+print("OK: the capsule comes with a dictation and goes with the key")
