@@ -127,6 +127,10 @@ precondition(hold.modifier(59, flags: control, at: 20) == .begin)
 precondition(hold.modifier(59, flags: 0, at: 20.1) == .cancel)                          // a tap is not a hold
 precondition(hold.modifier(59, flags: control, at: 30) == .begin)
 precondition(hold.other() == .cancel && hold.other() == nil)                            // Control-C, Control-click
+precondition(hold.modifier(59, flags: control, at: 32) == .begin && hold.held(at: 33.5) == 1.5)
+precondition(hold.other(sure: true) == nil && hold.modifier(55, flags: control | 0x100008, at: 34, sure: true) == nil)
+precondition(hold.modifier(59, flags: 0, at: 35) == .end && hold.held(at: 36) == 0)     // clicks and shortcuts on the way: still a dictation
+precondition(hold.modifier(59, flags: control, at: 36) == .begin && hold.other(escape: true, sure: true) == .cancel)
 precondition(hold.modifier(59, flags: 0, at: 31) == nil)                                // its release means nothing now
 precondition(hold.modifier(59, flags: control, at: 40) == .begin)
 precondition(hold.modifier(58, flags: control | 0x80020, at: 40.05) == .cancel)         // Control-Option-Space
@@ -235,6 +239,154 @@ precondition(LiveText.editable(role: "AXGroup", subrole: "", writable: false, an
 precondition(!LiveText.editable(role: "AXGroup", subrole: "", writable: false, ancestor: false))          // a page: letters are shortcuts
 precondition(!LiveText.editable(role: "AXTextField", subrole: "AXSecureTextField", writable: true, ancestor: false))
 print("OK: live dictation: corrections, cursor moved, field that corrects itself, no typing outside a text field")
+
+// Dictating while the user goes around the Mac: a desk with fields that can be read, a terminal that cannot, and a page
+// that cannot be read and gets to its keys too late to be cleared.
+final class Box: Spot {
+    static var made = 0
+    let pid: pid_t, readable: Bool, clears: Bool, before: String, x: Int
+    var text: String
+    init(_ pid: pid_t, _ text: String = "", readable: Bool = true, clears: Bool = true) {
+        Self.made += 1
+        x = Self.made
+        (self.pid, self.text, self.before, self.readable, self.clears) = (pid, text, text, readable, clears)
+    }
+    var added: String { precondition(text.hasPrefix(before)); return String(text.dropFirst(before.count)) }
+    func isSame(as other: any Spot) -> Bool { other as? Box === self }
+    func before(_ ours: String) -> Place.Before { !readable || ours.isEmpty ? .unknown : text.hasSuffix(ours) ? .ours(selected: false) : .changed }
+    func needsSpace() -> Bool? { readable ? text.last.map(LiveText.needsSpace) ?? false : nil }
+    func leaves(by point: CGPoint) -> Bool { point.x != CGFloat(x) && point.x >= 0 }
+    func takeBack(_ ours: String, go: () -> Bool) -> Bool {
+        guard clears, go() else { return false }
+        erase(ours.count)
+        return true
+    }
+    func type(_ more: String) { text += more }
+    func erase(_ count: Int) { precondition(count <= text.count - before.count, "never what was there before"); text.removeLast(count) }
+}
+@MainActor final class Desk {
+    let live = Live(network: .shared)       // it asks the network nothing here
+    var front: Box?, now = Date(timeIntervalSince1970: 0), pasted = "", waits = true
+    init(_ first: Box?) {
+        front = first
+        live.focus = { [unowned self] in front }
+        live.clock = { [unowned self] in now }
+        live.paste = { [unowned self] in pasted += $0; return true }
+    }
+    func say(_ whole: String) { now += 0.2; _ = live.write(whole) }
+    // As it goes on a Mac: Passage sees the click first, then the app, then the rest of Voce.
+    func click(_ box: Box?) {
+        live.leaving(to: CGPoint(x: box?.x ?? 0, y: 0)) { waits }
+        front = box
+        live.moved(.click)
+    }
+    // A button in the same window: Send, a scroll bar.
+    func press() { live.leaving(to: CGPoint(x: -1, y: 0)) { waits }; live.moved(.click) }
+    func shortcut(_ box: Box?) { live.leaving(to: nil) { waits }; front = box; live.moved(.click) }
+    func type(_ typed: String) { front?.text += typed; live.moved("\n\t ".contains(typed) ? .blank : .letter) }
+    func release(_ whole: String) -> Live.Outcome {
+        var outcome: Live.Outcome?
+        now += 0.5
+        Task { outcome = await live.settle(whole) }
+        while outcome == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
+        return outcome!
+    }
+}
+@MainActor func goAround() {
+    let terminal = Box(1, "> ", readable: false), mail = Box(2, "Cara Anna,"), search = Box(3)
+    var desk = Desk(terminal)
+    desk.say("Allora vorrei"); desk.say("Allora, vorrei che")
+    precondition(terminal.added == "Allora, vorrei che")
+    desk.click(search); desk.now += 1; desk.say("Allora, vorrei che tu")
+    precondition(terminal.added.isEmpty && search.added.isEmpty)                                    // it follows the user, and leaves nothing on the way
+    desk.click(mail); desk.say("Allora, vorrei che tu venissi")
+    precondition(desk.release("Allora, vorrei che tu venissi. ") == .written)
+    precondition(mail.added == " Allora, vorrei che tu venissi. " && terminal.added.isEmpty && search.added.isEmpty && desk.pasted.isEmpty)
+    // Away to look at something and back; a click that moves the keyboard nowhere, such as one on a scroll bar.
+    desk = Desk(terminal)
+    desk.say("Uno due"); desk.shortcut(nil); desk.now += 1; desk.say("Uno due tre"); desk.click(terminal); desk.say("Uno due tre")
+    precondition(terminal.added.isEmpty)                                                            // a moment, for the window to arrive
+    desk.now += 1; desk.say("Uno due tre quattro")
+    precondition(terminal.added == "Uno due tre quattro")
+    desk.shortcut(terminal); precondition(terminal.added.isEmpty); desk.now += 1
+    precondition(desk.release("Uno due tre quattro cinque. ") == .written && terminal.added == "Uno due tre quattro cinque. ")
+    // What is written is there when its button is pressed: a message must not leave empty.
+    desk = Desk(mail); mail.text = mail.before; desk.say("Ci vediamo"); desk.press()
+    precondition(mail.added == " Ci vediamo" || mail.added == "Ci vediamo")
+    desk.now += 1; desk.say("Ci vediamo domani")
+    precondition(desk.release("Ci vediamo domani. ") == .written && mail.added.hasSuffix("Ci vediamo domani. "))
+    // A page that would clear too late, a click that has waited enough, another desktop reached with a gesture: the first
+    // words stay where they were, and the field of the release gets everything all the same.
+    for how in 0..<3 {
+        let first = Box(4, readable: false, clears: how != 0), last = Box(5)
+        desk = Desk(first); desk.waits = how != 1
+        desk.say("Uno due")
+        if how == 2 { desk.front = last } else { desk.click(last) }
+        desk.say("Uno due tre")
+        precondition(desk.release("Uno due tre. ") == .written && first.added == "Uno due" && last.added == "Uno due tre. ")
+    }
+    // What the user typed after is done: a prompt that was sent is not written again elsewhere, a form is filled box by box.
+    let chat = Box(6, readable: false), name = Box(7), surname = Box(7)
+    desk = Desk(chat)
+    desk.say("Manda la mail"); desk.type("\n"); desk.say("Manda la mail poi scrivi"); desk.click(mail); mail.text = mail.before
+    precondition(desk.release("Manda la mail poi scrivi a Marco. ") == .written && chat.added == "Manda la mail\n" && mail.added == " poi scrivi a Marco. ")
+    desk = Desk(name)
+    desk.say("Mario"); desk.front = surname; desk.type("\t"); surname.text = ""; desk.say("Mario Rossi")
+    precondition(desk.release("Mario Rossi") == .written && name.text == "Mario" && surname.text == "Rossi")
+    // A click in the same field, which cannot say whether the cursor moved: the next words go on from there.
+    desk = Desk(Box(8, readable: false)); desk.say("Uno due"); desk.click(desk.front); desk.now += 1; desk.say("Uno due tre")
+    precondition(desk.release("Uno due tre. ") == .written && desk.front!.text == "Uno due tre. ")
+    // No field where the key is released: pasted, and said. The app that stops answering by itself is not a move: nothing twice.
+    desk = Desk(name); name.text = ""; desk.say("Uno due"); desk.click(nil)
+    precondition(desk.release("Uno due. ") == .history && desk.pasted == "Uno due. " && name.text.isEmpty)
+    desk = Desk(name); desk.say("Uno due"); desk.front = nil
+    precondition(desk.release("Uno due. ") == .written && desk.release("Uno due tre. ") == .history && desk.pasted.isEmpty && name.text == "Uno due")
+    // Escape elsewhere, or here.
+    desk = Desk(name); name.text = ""; desk.say("Uno due"); desk.click(search); desk.live.drop(erase: true)
+    precondition(name.text.isEmpty && search.added.isEmpty)
+    desk = Desk(name); desk.say("Uno due"); desk.live.drop(erase: true)
+    precondition(name.text.isEmpty)
+    // A long text goes in by pieces, whole.
+    let long2 = (0..<400).map { "parola\($0)" }.joined(separator: " ") + ". "
+    desk = Desk(terminal); terminal.text = terminal.before
+    precondition(desk.release(long2) == .written && terminal.added == long2)
+    // And at random: whatever the user does with clicks and shortcuts, the text ends whole, once, in the field of the release.
+    var seed: UInt64 = 20261222
+    func random(_ limit: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int(seed >> 33) % limit }
+    for _ in 0..<400 {
+        let boxes = [Box(1, "> ", readable: false), Box(2, "Ciao"), Box(3), Box(3, "Nota:\n"), Box(4, "$ ", readable: false)]
+        var spoken = [String]()
+        desk = Desk(boxes[random(5)])
+        for step in 0..<random(30) {
+            let next = random(5) == 0 ? nil : boxes[random(5)]
+            switch random(6) {
+            // A click inside a field that cannot be read may have moved the cursor: what is written there stays (above).
+            case 0: if next == nil || next !== desk.front || next!.readable { desk.click(next) }
+            case 1: desk.shortcut(next)
+            case 2: if !spoken.isEmpty { spoken[spoken.count - 1] += "x" }; desk.say(spoken.joined(separator: " "))    // corrected
+            default: spoken.append("p\(step)"); desk.say(spoken.joined(separator: " "))
+            }
+            if random(3) == 0 { desk.now += 1 }
+        }
+        let whole = spoken.isEmpty ? "" : spoken.joined(separator: " ") + ". ", here = desk.front
+        _ = desk.release(whole)
+        let elsewhere = boxes.filter { $0 !== here }.map(\.added).joined()
+        let mine = (here?.added ?? "") + desk.pasted
+        precondition(mine == whole || mine == " " + whole, "«\(mine)» instead of «\(whole)»")
+        precondition(elsewhere.isEmpty, "left behind: «\(elsewhere)»")
+    }
+}
+MainActor.assumeIsolated { goAround() }
+// The key that is down is not part of a click, and the shortcuts that lead elsewhere are known.
+let press = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: .zero, mouseButton: .left)!
+press.flags = CGEventFlags(rawValue: 0x40001 | CGEventFlags.maskShift.rawValue)
+Passage.free(press, of: KeyHold("leftControl")!.flags)
+precondition(!press.flags.contains(.maskControl) && press.flags.contains(.maskShift))
+precondition(Passage.leads(48, .maskCommand) && Passage.leads(48, .maskControl) && Passage.leads(123, .maskControl) && Passage.leads(18, .maskCommand))
+precondition(!Passage.leads(48, []) && !Passage.leads(8, .maskCommand) && !Passage.leads(8, .maskControl) && !Passage.leads(123, []))
+let turn = Passage.Turn()
+precondition(turn.take() && !turn.take())
+print("OK: dictation follows the user through clicks, shortcuts and pages, and leaves nothing behind")
 
 // What Claude is doing, on the capsule and in the menu.
 precondition(Session(nil) == Session() && Session(["in_attesa": 0]).caption == nil)                     // a server from before

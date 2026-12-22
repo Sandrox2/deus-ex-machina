@@ -2,8 +2,20 @@ import ApplicationServices
 import Carbon.HIToolbox
 import Cocoa
 
+// Somewhere words can be written. The app has one kind, Place; the tests make their own.
+protocol Spot {
+    var pid: pid_t { get }
+    func isSame(as other: any Spot) -> Bool
+    func before(_ ours: String) -> Place.Before
+    func needsSpace() -> Bool?
+    func leaves(by point: CGPoint) -> Bool
+    func takeBack(_ ours: String, go: () -> Bool) -> Bool
+    func type(_ text: String)
+    func erase(_ count: Int)
+}
+
 // The text field with the keyboard focus, as Accessibility describes it.
-struct Place {
+struct Place: Spot {
     enum Before { case ours(selected: Bool), changed, unknown }
     let pid: pid_t
     private let element: AXUIElement
@@ -30,12 +42,18 @@ struct Place {
               let found = read(system, kAXFocusedUIElementAttribute), CFGetTypeID(found) == AXUIElementGetTypeID() else { return nil }
         let element = found as! AXUIElement
         var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success, pid != getpid(),
-              LiveText.editable(role: read(element, kAXRoleAttribute) as? String ?? "",
-                                subrole: read(element, kAXSubroleAttribute) as? String ?? "",
-                                writable: writable(element, kAXSelectedTextAttribute),
-                                ancestor: read(element, "AXHighestEditableAncestor") != nil) else { return nil }
+        guard AXUIElementGetPid(element, &pid) == .success, pid != getpid(), takesText(element) else { return nil }
         return Place(pid: pid, element: element, readable: writable(element, kAXValueAttribute))
+    }
+    private static func takesText(_ element: AXUIElement) -> Bool {
+        LiveText.editable(role: read(element, kAXRoleAttribute) as? String ?? "",
+                          subrole: read(element, kAXSubroleAttribute) as? String ?? "",
+                          writable: writable(element, kAXSelectedTextAttribute),
+                          ancestor: read(element, "AXHighestEditableAncestor") != nil)
+    }
+    private static func other(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+        guard let value = read(element, name), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
     }
 
     // Electron apps describe their window only to a client that asks for it. The answer is there half a second later.
@@ -78,7 +96,56 @@ struct Place {
         guard cursor.location > 0 else { return false }
         return text(before: cursor, 1)?.last.map(LiveText.needsSpace)
     }
-    func isSame(as other: Place) -> Bool { CFEqual(element, other.element) }
+    func isSame(as other: any Spot) -> Bool { (other as? Place).map { CFEqual(element, $0.element) } ?? false }
+    func type(_ text: String) { Keyboard.type(text, to: pid) }
+    func erase(_ count: Int) { Keyboard.erase(count, to: pid) }
+
+    // Does a click here lead out of this field, to another app, window, tab or box? Anything else in the same window is a
+    // no: it may be the button that sends what has just been written, and the words must be there.
+    func leaves(by point: CGPoint) -> Bool {
+        var found: AXUIElement?, owner: pid_t = 0
+        guard AXUIElementCopyElementAtPosition(Self.system, Float(point.x), Float(point.y), &found) == .success, let under = found,
+              AXUIElementGetPid(under, &owner) == .success, owner != getpid(),
+              let role = Self.read(under, kAXRoleAttribute) as? String, !role.hasPrefix("AXMenu") else { return false }
+        if owner != pid { return true }
+        if let mine = Self.other(element, kAXWindowAttribute),
+           let its = role == kAXWindowRole ? under : Self.other(under, kAXWindowAttribute), !CFEqual(mine, its) { return true }
+        let above = Self.other(under, kAXParentAttribute)
+        if [under, above].compactMap({ $0 }).contains(where: { Self.read($0, kAXSubroleAttribute) as? String == "AXTabButton" }) { return true }
+        guard Self.takesText(under) else { return false }
+        // Another box, or a line of this one.
+        var one: AXUIElement? = under
+        for _ in 0..<12 {
+            guard let this = one else { return true }
+            if CFEqual(this, element) { return false }
+            one = Self.other(this, kAXParentAttribute)
+        }
+        return true
+    }
+
+    // Our text out of the field again, while it still has the keyboard: a click is waiting to go elsewhere, and `go` holds
+    // it a little longer. A field that can be read is emptied with one key and looked at. One that cannot be read, such as
+    // a terminal, only if its app takes the keys one after the other: a web page gets to them later, when the keyboard may
+    // already belong to another field, and would delete there. False: the text stays.
+    func takeBack(_ ours: String, go: () -> Bool) -> Bool {
+        guard let cursor = cursor() else {
+            guard ours.count <= 3000, Self.read(element, "AXDOMClassList") == nil, Self.read(element, "AXDOMIdentifier") == nil,
+                  go() else { return false }
+            erase(ours.count)
+            return true
+        }
+        let count = ours.utf16.count
+        guard cursor.location >= count, let there = text(before: cursor, count), LiveText.same(there, ours), go(),
+              select(CFRange(location: cursor.location - count, length: count + cursor.length)) else { return false }
+        erase(1)
+        for _ in 0..<20 where self.cursor()?.location != cursor.location - count || self.cursor()?.length != 0 { usleep(5000) }
+        return true
+    }
+    private func select(_ range: CFRange) -> Bool {
+        var range = range
+        guard let value = AXValueCreate(.cfRange, &range) else { return false }
+        return AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) == .success
+    }
 }
 
 enum Keyboard {
@@ -102,33 +169,44 @@ enum Keyboard {
 // One dictation written while it is spoken. The ears get only the new audio and answer with the whole text that can
 // be shown (src/ears/dettato.py); the difference is typed where the cursor is. Where nothing can be typed the words
 // show in the capsule and the text is pasted at the release, as it always was.
+// The user may go anywhere meanwhile. The words are in the field where they began, as long as the user is there. When the
+// user leaves it they are taken back, and the release writes them, all of them, where the user is then.
 @MainActor final class Live {
     private let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     private let network: URLSession
     private var audio: (Int) -> [Float] = { _ in [] }
     private var words: (String) -> Void = { _ in }
+    // Replaced only by the tests, which have no keyboard, no clipboard and no time to wait.
+    var focus: () -> (any Spot)? = { Place.current() ?? { Place.wake(); return nil }() }
+    var paste: (String) -> Bool = Paste.insert
+    var clock: () -> Date = Date.init
     private var sent = 0
     private var lost = false            // the service was restarted or has no Parakeet: all the audio goes at the end
     private var over = false
     private var asked = false           // the service holds some of this audio
     private var pass: Task<Void, Never>?
     private var text = LiveText()
-    private var place: Place?           // where the words are being written
-    enum Act { case click, letter, blank }
-    private var acted: Act?             // the last thing the user did elsewhere while dictation is left open
+    private var home: (any Spot)?      // the field the words are written in while they are said
+    private var away = false            // the user is somewhere else: the words wait for the release
+    private var taken = false           // they were taken back
+    enum Act { case click, letter, blank }      // a click or a shortcut; a character typed; a space, Return or Tab typed
+    private var acted: Act?             // the last thing the user did besides speaking
+    private var clicked = Date.distantPast
+    private var rest = false            // a long text is written a piece at a time: there is more
     private var left = false            // the user went on after the release: what is written stays as it is
+    private var told = false            // the capsule is showing the words
     private(set) var shown = ""         // the last text the ears gave while the key was down
     // For the trace: how much was written and corrected, never what.
-    private var passes = 0, typed = 0, erased = 0
+    private var passes = 0, typed = 0, erased = 0, back = 0, moves = 0
     var summary: String {
         let field: String
-        switch Place.current()?.before(text.typed) {
+        switch focus()?.before(text.typed) {
         case .ours?: field = "as typed"
         case .changed?: field = "changed by the app"
         case .unknown?: field = "not readable"
         case nil: field = "none"
         }
-        return "passes=\(passes) typed=\(typed) erased=\(erased) lost=\(lost) field=\(field)"
+        return "passes=\(passes) typed=\(typed) erased=\(erased) back=\(back) moves=\(moves) lost=\(lost) field=\(field)"
     }
 
     // Only for the release: the whole audio in one request.
@@ -159,7 +237,13 @@ enum Keyboard {
         sent += fresh.count
         passes += 1
         shown = whole
-        if !over && !write(whole) { words(whole) }
+        guard !over else { return }
+        if write(whole) {
+            if told { words(""); told = false }
+        } else if away || home == nil {
+            words(whole)
+            told = true
+        }
     }
 
     private func post(_ path: String, _ samples: [Float], timeout: TimeInterval) async -> String? {
@@ -173,11 +257,35 @@ enum Keyboard {
         return value["testo"] as? String
     }
 
-    // The user pressed a key or clicked while dictation is left open: from now on the words go to the new place.
-    func moved(_ act: Act) { acted = act }
+    // The user did something while speaking. A click or a shortcut leads somewhere else, or nowhere. A key typed in the
+    // field closes what is written there, a prompt sent or a box filled in, and the next words start from the cursor.
+    func moved(_ act: Act) {
+        if act == .click {
+            clicked = clock()
+        } else if !away {
+            text.close()
+            home = nil
+        }
+        acted = act
+    }
+
+    // A click or a shortcut is about to reach an app (Passage). If it leaves the field, this is the last moment to take
+    // the words back.
+    func leaving(to point: CGPoint?, go: () -> Bool) {
+        guard let home, !away, let place = focus(), place.isSame(as: home), acted == nil || isOurs(place),
+              point.map(place.leaves) ?? true else { return }
+        away = true
+        clicked = clock()
+        moves += 1
+        guard !text.typed.isEmpty, place.takeBack(text.typed, go: go) else { return }
+        back += text.typed.count
+        text.wrote("")
+        taken = true
+    }
+
     // The same after the release, with the last words still on their way: they must not land in the next thing the
     // user does, a prompt just sent or another field. With nothing written yet, the new place is the right one.
-    func leave() { if place != nil { left = true } }
+    func leave() { if home != nil && !away && !text.typed.isEmpty { left = true } }
 
     // The key is up. The whole text, or nil when the service does not answer.
     func finish(_ samples: [Float]) async -> String? {
@@ -190,61 +298,111 @@ enum Keyboard {
         return whole?.isEmpty == true && !shown.isEmpty ? shown : whole
     }
 
+    // Until the window just clicked has the keyboard, the one left behind still answers.
+    static let arrives = 0.35, takenBack = 0.8
+
     enum Outcome { case written, clipboard, history }
-    // The last word on the text, where the first ones are.
+    // The last word on the text: where the first ones are, or all of it where the user has gone.
     func settle(_ whole: String) async -> Outcome {
+        let coming = Self.arrives - clock().timeIntervalSince(clicked)
+        if coming > 0 { try? await Task.sleep(nanoseconds: UInt64(coming * 1e9)) }
         // The app may still be drawing the last words: a moment, before concluding that it changed them.
         for _ in 0..<3 {
             let erase = text.step(to: whole).erase
             guard acted == nil, !left, erase > 0,
-                  case .changed? = Place.current()?.before(String(text.typed.suffix(erase))) else { break }
+                  case .changed? = focus()?.before(String(text.typed.suffix(erase))) else { break }
             try? await Task.sleep(nanoseconds: 60_000_000)
         }
-        if !left && write(whole) { return .written }
-        // The first words are in a field the user or another app has left: the rest would land in the wrong one.
-        if left || place != nil && acted == nil { return text.says(whole) ? .written : .history }
-        let rest = text.typed.isEmpty ? text.wanted(whole) : text.more(of: whole)
-        return rest.allSatisfy(\.isWhitespace) || Paste.insert(rest) ? .written : .clipboard
+        while !left && write(whole, released: true) {
+            guard rest else { return .written }
+            try? await Task.sleep(nanoseconds: 15_000_000)
+        }
+        // The user is already doing something else, or the app does not say where a cursor that nobody moved is.
+        if left || home != nil && !away { return text.says(whole) ? .written : .history }
+        // Nothing takes text here, as far as the app says. It is pasted; if the words were somewhere else before, the
+        // capsule also says where to find them.
+        let moved = home != nil
+        text.restart()
+        let words = text.wanted(whole)
+        guard words.allSatisfy(\.isWhitespace) || paste(words) else { return .clipboard }
+        return moved ? .history : .written
     }
 
     // Cancelled. With Escape the words already written go too.
     func drop(erase: Bool) {
         over = true
-        if erase { _ = write("") }
+        if erase { _ = write("", released: true) }
         if asked { Task { _ = await post("detta/\(id)/stop/0", [], timeout: 2) } }
     }
 
-    private func write(_ whole: String) -> Bool {
-        guard let place = Place.current() else { return false }
-        if let act = acted {
-            // Where the field does not say what stands before the cursor: a click on a scroll bar leaves it right
-            // after our own words.
-            let glued = act == .letter || act == .click && self.place.map(place.isSame) ?? false
-            text.move(space: place.needsSpace() ?? glued)
-            acted = nil
-            self.place = nil
+    private func isOurs(_ place: any Spot) -> Bool {
+        if case .ours = place.before(text.typed) { return true }
+        return false
+    }
+    // Still the field of the first words? An app that draws its field again may hand out a new element for it.
+    private func isHome(_ place: any Spot) -> Bool {
+        guard let home, !place.isSame(as: home) else { return true }
+        guard place.pid == home.pid else { return false }
+        switch place.before(text.typed) {
+        case .ours: return true
+        case .changed: return false
+        case .unknown: return acted == nil && !away
         }
-        // Another app took the focus by itself: wait for it to go away instead of writing there.
-        if let mine = self.place, mine.pid != place.pid { return false }
+    }
+
+    // As much of a long text as goes in one after the other: a terminal takes a burst for something pasted.
+    static let atOnce = 400
+
+    // False when nothing was written: no field, or not the one of the first words and the key is still down.
+    func write(_ whole: String, released: Bool = false) -> Bool {
+        if !released {
+            if taken && NSEvent.modifierFlags.contains(.command) { clicked = clock() }     // choosing an app with Command-Tab
+            if clock().timeIntervalSince(clicked) < (taken ? Self.takenBack : Self.arrives) { return false }
+        }
+        guard let place = focus() else {
+            if home != nil && acted != nil { away = true }
+            return false
+        }
+        if !isHome(place) {
+            if !away { moves += 1 }
+            away = true
+            guard released else { return false }        // a field on the way
+            text.restart()
+            acted = acted ?? .click
+        }
+        away = false
+        taken = false
+        if let act = acted {
+            // Unless the words are still right before the cursor, it is somewhere new. A field that cannot be read does not
+            // say what is there: after a letter typed by hand, or a click that may have moved nothing, a space.
+            if !isOurs(place) { text.move(space: place.needsSpace() ?? (act == .letter || !text.typed.isEmpty)) }
+            acted = nil
+        }
         var (erase, more) = text.step(to: whole)
+        rest = false
         guard erase > 0 || !more.isEmpty else { return true }
-        var result = text.wanted(whole)
+        var kept = String(text.typed.dropLast(erase))
         if erase > 0 {
             switch place.before(String(text.typed.suffix(erase))) {
             case .ours(let selected): if selected { erase += 1 }
             case .changed:
                 more = text.more(of: whole)
-                result = text.typed + more
+                kept = text.typed
                 erase = 0
             case .unknown: break
             }
         }
-        self.place = place
-        Keyboard.erase(erase, to: place.pid)
-        Keyboard.type(more, to: place.pid)
+        if more.count > Self.atOnce {
+            let piece = more.prefix(Self.atOnce), word = piece.lastIndex(of: " ") ?? piece.startIndex
+            more = String(word > piece.startIndex ? piece[..<word] : piece)
+            rest = true
+        }
+        home = place
+        place.erase(erase)
+        place.type(more)
         erased += erase
         typed += more.count
-        text.wrote(result)
+        text.wrote(kept + more)
         return true
     }
 }

@@ -3,8 +3,9 @@ import Foundation
 // A modifier key used alone starts dictation, in two ways:
 // held, speak, released: dictation runs between the press and the release;
 // tapped twice: dictation stays open, hands free, until the key is tapped once more (Escape discards it).
-// The key also lives inside shortcuts (Control-C, Control-click, Control-Option-Space): any other key, modifier
-// or mouse button while it is down means a shortcut, and a single short tap means nothing. Both cancel.
+// The key also lives inside shortcuts (Control-C, Control-click, Control-Option-Space): another key, modifier or mouse
+// button right after the press means a shortcut, and a single short tap means nothing. Both cancel. Once it is `sure`
+// that somebody is dictating, the user can click, type and change window: only Escape cancels.
 struct KeyHold {
     enum Event: Equatable { case begin, end, cancel, latch }
     // Virtual key code, the device bit that tells left from right, and the generic modifier bit.
@@ -20,11 +21,14 @@ struct KeyHold {
     let generic: UInt64
     let threshold: TimeInterval          // held at least this long: a dictation; less: a tap
     let doubleTap: TimeInterval = 0.4    // from the end of the first tap to the second press
+    static let certain: TimeInterval = 1 // held for this long: no shortcut takes that much
     private var since: TimeInterval?
     private var tapped: TimeInterval?
     private(set) var latched = false
     private var closing = false          // the key is down again while latched: its lone release ends the dictation
     var holding: Bool { since != nil }
+    var flags: UInt64 { device | generic }
+    func held(at now: TimeInterval) -> TimeInterval { since.map { now - $0 } ?? 0 }
 
     init?(_ name: String, threshold: TimeInterval = 0.3) {
         guard let key = Self.keys[name] else { return nil }
@@ -33,10 +37,10 @@ struct KeyHold {
     }
 
     // A modifier went down or up. `changed` is its key code, `flags` the state after the change.
-    mutating func modifier(_ changed: UInt16, flags: UInt64, at now: TimeInterval) -> Event? {
+    mutating func modifier(_ changed: UInt16, flags: UInt64, at now: TimeInterval, sure: Bool = false) -> Event? {
         if changed != code {
             if latched { closing = false; return nil }
-            guard since != nil else { return nil }
+            guard since != nil, !sure else { return nil }
             since = nil
             tapped = nil
             return .cancel
@@ -69,8 +73,8 @@ struct KeyHold {
         return nil
     }
 
-    // Any other key or a mouse button. While latched the user may type and click; only Escape discards.
-    mutating func other(escape: Bool = false) -> Event? {
+    // Any other key or a mouse button. Only Escape stops a dictation left open, or one that is surely going on.
+    mutating func other(escape: Bool = false, sure: Bool = false) -> Event? {
         if latched {
             closing = false
             guard escape else { return nil }
@@ -78,7 +82,7 @@ struct KeyHold {
             return .cancel
         }
         tapped = nil
-        guard since != nil else { return nil }
+        guard since != nil, escape || !sure else { return nil }
         since = nil
         return .cancel
     }

@@ -24,7 +24,7 @@ The menu, or **Control + Option + Space** from any app, turns voice on and off, 
 
 | | |
 |---|---|
-| **Dictate in any app** | With no conversation open, hold Control and speak: the words are written where the cursor is while you say them, and corrected as the sentence goes on. Two taps leave it open, one more ends it. |
+| **Dictate in any app** | With no conversation open, hold Control and speak: the words are written where the cursor is while you say them, and corrected as the sentence goes on. Two taps leave it open, one more ends it. Click and change page meanwhile: the text ends up where you let go. |
 | **Talk in a noisy place** | In a conversation, hold Control while you speak: from then on Voce hears only that. Two taps of Control go back to listening all the time. |
 | **See whose turn it is** | **Claude lavora**: Claude is working. **In ascolto**: it waits for you; after twenty seconds the session goes idle (Claude Code 2.1.304 or later), so you can type in it, and speaking wakes it up. **Claude non ascolta**: nobody would hear you, write *voce* in that window. |
 | **Move the voice** | With several Claude windows open, one click in the menu passes the voice to another that is waiting for it in the background. In any other, write *voce*. |

@@ -4,7 +4,8 @@ import Foundation
 // No keyboard and no Accessibility here, so every rule can be tested.
 struct LiveText {
     private(set) var typed = ""     // ours, just before the cursor: the only text that may be erased
-    private var left = 0            // words written before the user moved the cursor: they stay where they are
+    private var left = 0            // words that stay where they are: the ones written here come after them
+    private var closed = 0          // of those, the ones the user typed something after: never written a second time
     private var lead = ""           // the space before the next word, when it follows something the user typed
 
     private static func words(_ text: String) -> [Substring] { text.split(separator: " ") }
@@ -37,11 +38,24 @@ struct LiveText {
 
     mutating func wrote(_ text: String) { typed = text }
 
-    // The user moved the cursor or typed something. What is written stays, the next words go to the new place.
+    // The cursor moved inside the field. What is written stays, the next words go to the new spot.
     mutating func move(space: Bool) {
         left += Self.words(typed).count
         typed = ""
         lead = space ? " " : ""
+    }
+
+    // The user typed something after the words: a prompt was sent, a box filled in. That part is done.
+    mutating func close() {
+        move(space: false)
+        closed = left
+    }
+
+    // Another field. It gets everything that is not done, also what could not be taken out of the first one.
+    mutating func restart() {
+        left = closed
+        typed = ""
+        lead = ""
     }
 
     // Does a word typed after this character need a space first?
