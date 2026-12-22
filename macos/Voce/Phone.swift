@@ -1,7 +1,6 @@
 import Cocoa
 import CoreImage
 import IOKit.ps
-import IOKit.pwr_mgt
 
 // What this Mac is called on the private network, and the one way in from there. `tailscale serve` keeps it inside the
 // tailnet: nothing is published on the internet and the router is not touched.
@@ -176,6 +175,14 @@ final class PhonePanel: NSWindow {
     private var lines = [[String: Any]]()
     private var said = 0
     private var locked = false
+    // The lock screen: opened with a password that comes from the phone, and locked again when the call is over.
+    var lockScreen: () -> LockScreen.Now = LockScreen.now
+    var unlock: (Data) async -> LockScreen.Outcome = { await LockScreen.open(with: $0) }
+    var relock: () -> Void = LockScreen.lock
+    private var entering = false
+    private var wrong = 0                            // since the Mac was last open: another call is not another chance
+    private var openedFromPhone = false
+    static let guesses = 5
 
     init(defaults: UserDefaults = .standard, port: UInt16 = PhoneServer.port, home: URL = Connection.home) {
         self.defaults = defaults
@@ -188,7 +195,8 @@ final class PhonePanel: NSWindow {
             socket.onText = { text in DispatchQueue.main.async { MainActor.assumeIsolated { self?.told(text, socket) } } }
             if !socket.screen {
                 socket.onData = { data in DispatchQueue.main.async { MainActor.assumeIsolated {
-                    if self?.voice === socket { self?.audio?.receive(data) }
+                    guard let self, self.voice === socket else { return }
+                    if data.first == 2 { self.enter(data) } else { self.audio?.receive(data) }
                 } } }
             } else if #available(macOS 13.0, *) { Self.film(socket) }
             else { socket.later { $0.send("{\"t\":\"avviso\",\"testo\":\"Per vedere lo schermo il Mac deve avere macOS 13 o successivo.\"}") } }
@@ -332,7 +340,7 @@ final class PhonePanel: NSWindow {
         guard !socket.screen else {
             if let view { server.queue.async { view.close() } }
             view = socket
-            wake()
+            LockScreen.wake()
             return
         }
         // The newest page wins: the same phone after a dropped line, or another tab.
@@ -340,7 +348,6 @@ final class PhonePanel: NSWindow {
         voice = socket
         if socket.call == nil { call = PhoneGate.secret(bytes: 16) }        // a tap: pages with an older number are out
         droppedAt = nil
-        locked = false
         if let audio {
             Trace.write("phone back")
             onHold?(.drop)
@@ -359,6 +366,7 @@ final class PhonePanel: NSWindow {
             said = 0
             status = [:]
             muted = false
+            (locked, openedFromPhone) = (false, false)
             awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled, .idleDisplaySleepDisabled],
                                                           reason: "Chiamata dal telefono")
             onCall?()
@@ -367,6 +375,7 @@ final class PhonePanel: NSWindow {
         put(["t": "chiamata", "id": call])
         if !status.isEmpty { put(status) }
         lines.forEach { put($0) }
+        if !lookAtLock() { tellLock() }
     }
     private func closed(_ socket: PhoneSocket) {
         if view === socket { view = nil }
@@ -401,6 +410,48 @@ final class PhonePanel: NSWindow {
         func pair(_ key: String) -> String { (m[key] as? [Any])?.prefix(2).compactMap { ($0 as? NSNumber)?.stringValue }.joined(separator: "/") ?? "-" }
         func one(_ key: String) -> String { (m[key] as? NSNumber)?.stringValue ?? "-" }
         return "echo=\(pair("eco")) quiet=\(pair("fondo")) lost=\(one("persi")) hz=\(one("hz")) frames=\(one("quadri")) kb=\(one("kb")) behind=\(one("indietro")) visible=\(one("visibile"))"
+    }
+
+    // MARK: the lock screen
+
+    // The password of this Mac, after four bytes like those of the sound. It is not JSON, so that it never passes through
+    // anything that reads, keeps or writes messages.
+    private func enter(_ packet: Data) {
+        guard calling, !entering, (5...1028).contains(packet.count) else { return }
+        guard lockScreen().locked, wrong < Self.guesses else { return tellLock() }
+        entering = true
+        Task {
+            let outcome = await unlock(packet.dropFirst(4))
+            entering = false
+            Trace.write("phone unlock: \(outcome)")
+            guard calling else {                    // hung up meanwhile
+                if outcome == .open { relock() }
+                return
+            }
+            switch outcome {
+            case .open: openedFromPhone = true
+            case .refused:
+                wrong += 1
+                line("Voce", wrong < Self.guesses ? "Il Mac è ancora bloccato. Se la password è cambiata, scrivila di nuovo."
+                    : "Il Mac è ancora bloccato e dal telefono non si prova più: la prossima volta sbloccalo da lì.")
+            case .absent: line("Voce", "La schermata di blocco del Mac non risponde. Riprova.")
+            case .forbidden: line("Voce", "Sul Mac Voce non può scrivere: manca il permesso Accessibilità.")
+            }
+            if !lookAtLock() { tellLock() }
+        }
+    }
+    private func tellLock() {
+        put(["t": "mac", "bloccato": locked && wrong < Self.guesses, "sbagliata": wrong > 0])
+    }
+    // Whether the phone has been told something new.
+    @discardableResult private func lookAtLock() -> Bool {
+        let now = lockScreen().locked
+        guard now != locked else { return false }
+        locked = now
+        if now { openedFromPhone = false } else { wrong = 0 }      // locked again: from here on, whoever opens it is someone else
+        line("Voce", now ? "Il Mac è bloccato: puoi parlare con Claude, ma non può usare le app." : "Mac sbloccato.")
+        tellLock()
+        return true
     }
 
     // The picture has its own line, so that a heavy page never holds up a word.
@@ -480,12 +531,13 @@ final class PhonePanel: NSWindow {
         server.queue.asyncAfter(deadline: .now() + 0.3) { open.forEach { $0.close() } }
         if let awake { ProcessInfo.processInfo.endActivity(awake) }
         awake = nil
+        // Nobody may be there: what the phone has opened is not left open.
+        if openedFromPhone && !lockScreen().locked { relock() }
+        openedFromPhone = false
         onEnd?()
     }
     // Usual when nobody is at the Mac: many lock as soon as the display sleeps.
-    static var macLocked: Bool {
-        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
-    }
+    static var macLocked: Bool { LockScreen.now().locked }
     // Once a second, from the app's own check.
     func tick() {
         ticks += 1
@@ -493,14 +545,11 @@ final class PhonePanel: NSWindow {
             stayReachable()
             if let way, !way.open { Trace.write("phone: way closed by Tailscale"); shut(); open() }     // restarted, or updated
         }
+        if wrong > 0 && !lockScreen().locked { wrong = 0 }
         guard calling else { return }
         if let droppedAt, Date().timeIntervalSince(droppedAt) > Self.patience { return end() }
         if ticks % 5 == 0 { put(["t": "vivo"]) }        // silence this long means that the line is dead
-        let now = Self.macLocked
-        if now != locked {
-            locked = now
-            line("Voce", now ? "Il Mac è bloccato: puoi parlare con Claude, ma non può usare le app." : "Mac sbloccato.")
-        }
+        lookAtLock()
     }
     // Asleep, a Mac cannot be called. With a paired phone it does not fall asleep by itself while it has mains power;
     // the display does, and closing the lid still puts it to sleep.
@@ -517,10 +566,5 @@ final class PhonePanel: NSWindow {
             ProcessInfo.processInfo.endActivity(ended)
             waiting = nil
         }
-    }
-    // A sleeping display has no picture to send.
-    private func wake() {
-        var id = IOPMAssertionID(0)
-        IOPMAssertionDeclareUserActivity("Chiamata dal telefono" as CFString, kIOPMUserActiveRemote, &id)
     }
 }

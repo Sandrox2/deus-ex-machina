@@ -27,3 +27,19 @@ VOCE_ORIGIN=http://127.0.0.1:18831 build/phone-tests gate call > /dev/null &
 node tests/phone-proxy.js 18831 18830 owner@example.com &
 node tests/phone-proxy.js 18832 18830 guest@example.com &
 build/app-phone door
+# A lock screen that is not this Mac's: the right password, five wrong ones, a call ended too soon, somebody at the Mac. It is
+# locked again when it should be, and the password reaches no log.
+log="${TMPDIR:-/tmp}/voce-tests.log"
+rm -f "$log"
+tries=()
+for one in "lock 18840" "guess 18850" "leave 18860" "hand 18870"; do
+  set -- $one
+  export VOCE_PORTS=$2
+  build/phone-tests "$1" > "build/$1.log" & tries+=($!)
+  node tests/phone-proxy.js $(($2 + 1)) "$2" test@example.com &
+  build/app-phone "$1" & tries+=($!)
+done
+for one in "${tries[@]}"; do wait "$one"; done
+defaults delete voce.phone-test 2>/dev/null || true
+grep -q "phone unlock: open" "$log"
+! grep -qi "giusta\|sbagliata" "$log" build/{lock,guess,leave,hand}.log

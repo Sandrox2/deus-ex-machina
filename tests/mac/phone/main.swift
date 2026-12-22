@@ -2,6 +2,7 @@
 // with stand-ins for the voice server and the transcription (tests/phone-services.py). tests/phone-call.sh runs it.
 //   phone-test chrome    the page is opened by a browser that plays a recording as its microphone
 //   phone-test gate      only the server, for tests/phone-gate.js and for the iPhone app (VOCE_ORIGIN)
+//   phone-test lock      only the lock screen, a made-up one, for the iPhone app; also guess, leave, hand
 //   phone-test webkit    the page runs here, in the engine Safari uses, with WebKit's own mock microphone
 import Cocoa
 import WebKit
@@ -20,8 +21,25 @@ func say(_ words: String) { print(String(format: "%6.2f ", Date().timeIntervalSi
     var window: NSWindow?
     var activity = ""
     var stuck = false
+    // Never the real lock screen: this one opens with "giusta è".
+    let lock = CommandLine.arguments.last.flatMap { ["lock", "guess", "leave", "hand"].contains($0) ? $0 : nil }
+    lazy var shut = lock != nil
+    var tried = 0, again = false, calls = 0
+    // Opened by the phone, it is locked again: also when the call ends before it opens, not when it is somebody else's turn.
+    var right: Bool { tried == ["lock": 2, "guess": Phone.guesses, "leave": 1, "hand": 1][lock] && again == ["lock", "leave"].contains(lock) }
 
     func start(webkit: Bool) {
+        phone.lockScreen = { [unowned self] in LockScreen.Now(locked: shut, field: shut) }
+        phone.relock = { [unowned self] in say("LOCKED AGAIN"); (shut, again) = (true, true) }
+        phone.unlock = { [unowned self] password in
+            tried += 1
+            say("password \(tried)")
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard password.elementsEqual("giusta è".utf8) else { return .refused }
+            shut = false
+            if lock == "hand" { for (t, now) in [(1.3, true), (2.6, false)] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { say(now ? "locked by hand" : "opened by hand"); self.shut = now } } }
+            return .open
+        }
         UserDefaults(suiteName: "voce.phone-test")!.set([PhoneGate.digest("prova")], forKey: "phones")
         phone.instead = Tailnet.Me(origin: Mac.page, login: "test@example.com")
         phone.onCall = { [weak self] in self?.called() }
@@ -39,6 +57,9 @@ func say(_ words: String) { print(String(format: "%6.2f ", Date().timeIntervalSi
             say("CALL OVER")
             self?.conversation?.stop()
             self?.conversation = nil
+            guard let self, lock != nil else { return }
+            calls += 1
+            if lock != "guess" || calls == 2 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exit(self.right ? 0 : 5) } }
         }
         Task {
             do { _ = try await phone.answer(); say("DOOR OPEN") } catch { say("DOOR FAILED"); exit(1) }
@@ -48,6 +69,7 @@ func say(_ words: String) { print(String(format: "%6.2f ", Date().timeIntervalSi
     }
     func called() {
         say("CALL")
+        if lock != nil { return }
         let c = Conversation(audio: phone.audio, home: URL(string: "http://127.0.0.1:\(base + 3)/")!, ears: URL(string: "http://127.0.0.1:\(base + 4)/")!)
         c.onState = { [weak self] name, level in
             guard let self else { return }

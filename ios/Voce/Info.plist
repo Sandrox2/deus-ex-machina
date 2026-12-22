@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>Voce</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Per usare la password del Mac, custodita in questo telefono, quando chiedi di sbloccarlo.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Per parlare con Claude sul tuo Mac. La voce va solo al Mac abbinato.</string>
 	<key>NSCameraUsageDescription</key>

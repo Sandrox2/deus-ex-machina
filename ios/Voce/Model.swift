@@ -10,6 +10,9 @@ import UIKit
     @Published private(set) var call: Call?
     @Published private(set) var message = ""
     @Published private(set) var busy = false
+    @Published var asking = false                          // the Mac's password is to be written
+    @Published var trouble: String?
+    private var recognising = false
     private let telephone = Telephone()
     private var device: Device?
     private var extra = UIBackgroundTaskIdentifier.invalid
@@ -52,6 +55,7 @@ import UIKit
     func blind() { message = "Voce non può usare la fotocamera.\nSi accende in Impostazioni › App › Voce." }
     func forget() {
         call?.end()
+        Password.forget()
         Keys.mac = nil
         mac = nil
         message = ""
@@ -114,6 +118,27 @@ import UIKit
         extra = .invalid
     }
     func mute(_ on: Bool) { call?.mute(on) }
+
+    // Face ID, then the password goes to the Mac, which types it at its lock screen. It is written here once.
+    func unlock() {
+        guard let call, call.face.locked, !call.face.opening, !recognising else { return }
+        if let why = Password.obstacle { return trouble = why }
+        guard Password.kept else { return asking = true }
+        recognising = true
+        Task {
+            defer { recognising = false }
+            if let password = await Password.read() { call.unlock(password) }
+        }
+    }
+    func keep(_ text: String) {
+        let password = text.trimmingCharacters(in: .newlines)
+        guard !password.isEmpty else { return }
+        let kept = Password.keep(password)
+        Task {
+            try? await Task.sleep(nanoseconds: 600_000_000)         // the question is still leaving the screen
+            if kept { unlock() } else { trouble = Password.obstacle ?? "Il telefono non ha salvato la password. Riprova." }
+        }
+    }
 
     // Sill shows the Mac and lets it be touched; the call goes on behind it.
     func look() {

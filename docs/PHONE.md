@@ -7,6 +7,7 @@ Tap **Chiama il Mac** on your iPhone and you are in the same conversation you wo
 | To have it | Xcode on the Mac and an Apple account; a free one is enough, but the app has to be [put back every seven days](#the-app) | Nothing |
 | Phone locked, or another app in front | The call goes on: to iOS it is a phone call | The voice may stop |
 | The Mac's screen | **Vedi il Mac** opens [Sill](https://github.com/Saffsanity/sill), a separate app that also lets you touch and type; the voice goes on behind it | On the page, sharp enough to read, to look at only |
+| A locked Mac | One tap and Face ID [unlock it](#unlocking-the-mac-with-face-id) | It stays locked |
 | One tap away | Its icon, the Action button, Siri | A bookmark |
 
 > **Status.** The app has been used on an iPhone with iOS 27, on Wi-Fi and on the cellular network: pairing, speaking over Claude, *Muto* with the button, the locked screen, and a change of network in the middle of a call, after which the line came back by itself in five seconds. With nobody speaking, the microphone heard the phone's own voice at about −90 dB, so Claude never mistook it for yours. Still tried on a Mac only, with simulated phones: the page in Safari, street noise, Siri or an alarm during a call. Earphones have not been tried: see [what to look at](#if-something-sounds-wrong).
@@ -45,6 +46,7 @@ The first time, Tailscale requests an HTTPS certificate for this Mac. Certificat
 | **Muto** | The microphone sends nothing. **Tieni premuto e parla** appears: only what you say while holding it is heard. Good for noisy places. The app keeps this mute to itself, so iOS's own panel does not show it. The one in the panel works too. |
 | Two soft notes now and then (app) | Claude is working, or the Mac is opening a session: the line is fine. They stop when it speaks or listens. |
 | **Vedi il Mac** (app) | Opens Sill, which has its own app on the Mac and its own pairing: a phone paired with it holds the Mac's keyboard and pointer. The way back is the call at the top of the phone's screen. |
+| **Sblocca il Mac** (app) | Appears when the Mac is locked: [see below](#unlocking-the-mac-with-face-id). |
 | **Schermo** (page) | Shows or hides the Mac's screen. Hidden, it uses no data. Pinch or tap twice to enlarge: the Mac sends more detail for the part you are reading. Turn the phone sideways for the whole width. |
 | **Apri una nuova sessione di Claude** | Appears when nobody is going to answer: no session has voice, or the one that has it ended its turn without listening. Not while Claude is working. |
 | **Riaggancia** | Ends the call, and so does closing the app or the page. *Riaggancia il telefono* in the menu and the switch of the capsule do the same from the Mac. |
@@ -60,7 +62,7 @@ The Mac's own microphone is closed during a call and stays off afterwards, also 
 | the Mac hangs up while the phone has no line | The call is over. A phone never starts one by itself: it takes a tap. |
 | somebody calls you, or Siri or an alarm takes the microphone | In the app, answering a real call ends this one; after Siri or an alarm it goes on. The page says that the microphone is taken and starts again by itself; if it does not, touch the screen. |
 | there is steady noise around | Voce learns the level of the last seconds and listens above it. A lone cough or a slammed door may pause the answer for a second; it goes on by itself. |
-| the Mac is locked, as it usually is when you are away | You see the lock screen. You can talk with Claude, who can work with files, commands and services but not with the apps. If no session has voice, the new one opens in a Terminal window of its own, because a locked Mac takes no keystrokes for a tab. |
+| the Mac is locked, as it usually is when you are away | You can talk with Claude, who can work with files, commands and services but not with the apps. The app can unlock it with Face ID; the page shows the lock screen and leaves it as it is. If no session has voice, the new one opens in a Terminal window of its own, because a locked Mac takes no keystrokes for a tab. |
 | the Mac is asleep | It cannot be called. With a paired phone Voce keeps it awake while it is **plugged in**, with the display off (*Impostazioni › Resta sveglio per il telefono*). On battery, or with the lid closed, it sleeps. |
 
 ## Who can call
@@ -74,6 +76,17 @@ Whoever talks to Claude Code on your Mac can make it act, so there are three loc
 *Dimentica i telefoni abbinati* closes the way in and makes every phone start again from the code: in the app, *Dimentica il Mac* and then the new code. Whoever holds your unlocked phone can call the Mac: use it if you lose one.
 
 Sound and picture travel between the two devices and nowhere else, inside Tailscale's encryption. What you say is then transcribed and answered exactly as in front of the Mac, with the same services ([privacy notes](SETUP.md#privacy-and-permissions)). `audio.log` receives figures every few seconds (loudness, lost audio, pictures drawn), never words or sound.
+
+## Unlocking the Mac with Face ID
+
+In the app only. When you call a locked Mac, **Sblocca il Mac** appears. The first time it asks for the Mac's password; from then on a tap and your face are enough, and the Mac unlocks by itself.
+
+- **In the phone.** The password is in the keychain of that phone, which gives it only after Face ID or Touch ID. It is not in iCloud and not in backups. iOS throws it away when a face or a finger is added or the passcode is removed, and *Dimentica il Mac* deletes it.
+- **On the way.** It goes on the line of the call, inside Tailscale's encryption and HTTPS. On the Mac, `tailscale serve` hands it to Voce over `127.0.0.1`.
+- **On the Mac.** Voce types it at macOS's lock screen and presses Return. Before each key it checks that the Mac is locked and that the keys go to the lock screen's own password field: they cannot end up in an app. The password is not stored and not logged. After five wrong ones the phone cannot try again until the Mac has been opened by hand.
+- **Afterwards.** A Mac opened by the phone is locked again when the call ends, because you may not be there.
+
+Claude cannot do this by itself: it takes a tap and your face. Once the Mac is open, though, Claude can use its apps, as when you are sitting there. It is not Touch ID: it does not answer passkeys or requests for an administrator's password. After a restart the first login has to be made at the Mac. Voce needs the *Accessibility* permission, the same as for dictation.
 
 ## If something sounds wrong
 
@@ -97,7 +110,7 @@ Page and app speak to the Mac over WebSockets. The page has two, so that a heavy
 
 | Line | Phone → Mac | Mac → phone |
 |---|---|---|
-| `/voce`, `/voce/<call>` | 40 ms of 16 kHz, 16-bit sound after four bytes (kind, whether a reply is playing); only the four bytes when muted. JSON: `finito`, `muto`, `premi`, `lascia`, `nuova`, `misure`, `riaggancia` | 24 kHz sound after eight bytes (kind, reply number). JSON: `chiamata`, `stato`, `riga`, `parziale`, `fine`, `basta`, `eco`, `vivo`, `chiusa` |
+| `/voce`, `/voce/<call>` | 40 ms of 16 kHz, 16-bit sound after four bytes (kind, whether a reply is playing); only the four bytes when muted. The Mac's password after four bytes of another kind. JSON: `finito`, `muto`, `premi`, `lascia`, `nuova`, `misure`, `riaggancia` | 24 kHz sound after eight bytes (kind, reply number). JSON: `chiamata`, `stato`, `riga`, `parziale`, `fine`, `basta`, `eco`, `vivo`, `mac` (locked or not), `chiusa` |
 | `/schermo/<call>` | the number of each picture as it arrives; JSON: `vista` (width wanted), `intero` | H.264 with start codes after twelve bytes (kind, whole or not, number, time). JSON: `formato`, `avviso` |
 
 Only `/voce` starts a call. The other addresses name the call they belong to and are refused when it is over.

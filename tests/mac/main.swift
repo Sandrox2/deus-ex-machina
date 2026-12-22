@@ -365,6 +365,44 @@ MainActor.assumeIsolated {
     wav += Data("data".utf8) + Data([0x80, 0x25, 0, 0]) + Data((0..<4800).flatMap { i -> [UInt8] in let v = Int16(8000 * sin(Double(i) / 20)); return [UInt8(truncatingIfNeeded: v), UInt8(truncatingIfNeeded: v >> 8)] })
     precondition(abs(try! PhoneAudio.pcm(wav, "audio/wav").count - 4800) < 200)
 }
+// The lock screen, a made-up one: every key only while its field is there, nothing once the Mac is open, nothing if it is not locked.
+MainActor.assumeIsolated {
+    // What was typed, and the outcome. `at`: the state before each look, by how many keys have been pressed.
+    var deleted = 0
+    func trial(_ password: String, allowed: Bool = true, _ at: @escaping (Int, Double) -> LockScreen.Now) -> (keys: [String], outcome: LockScreen.Outcome) {
+        var keys = [String](), clock = 0.0, outcome: LockScreen.Outcome?
+        deleted = 0
+        let hands = LockScreen.Hands(allowed: { allowed }, now: { at(keys.count, clock) },
+                                     press: { key, units in
+                                         if key == 51 { deleted += 1; if at(keys.count, clock).field { return } }        // emptying the field
+                                         keys.append(units.isEmpty ? "<\(key)>" : String(decoding: units, as: UTF16.self))
+                                     },
+                                     wake: {}, pause: { clock += $0 })
+        Task { outcome = await LockScreen.open(with: Data(password.utf8), hands) }
+        while outcome == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        return (keys, outcome!)
+    }
+    let shut = LockScreen.Now(locked: true, field: true), clockOnly = LockScreen.Now(locked: true, field: false), open = LockScreen.Now()
+    var t = trial("Perché 1😀") { keys, _ in keys < 10 ? shut : open }
+    precondition(t.outcome == .open && t.keys == ["P", "e", "r", "c", "h", "é", " ", "1", "😀", "<36>"] && deleted == 32, "\(t) \(deleted)")
+    t = trial("ab") { _, _ in shut }
+    precondition(t.outcome == .refused && t.keys == ["a", "b", "<36>"], "\(t)")
+    t = trial("ab") { _, _ in open }
+    precondition(t.outcome == .absent && t.keys.isEmpty && deleted == 0, "\(t)")
+    t = trial("ab") { keys, _ in keys == 0 ? clockOnly : keys < 4 ? shut : open }                 // the field shows at the first key
+    precondition(t.outcome == .open && t.keys == ["<51>", "a", "b", "<36>"], "\(t)")
+    t = trial("ab") { _, _ in clockOnly }
+    precondition(t.outcome == .absent && t.keys == ["<51>"], "\(t)")
+    t = trial("abcd") { keys, _ in keys < 2 ? shut : open }                                       // opened by hand meanwhile
+    precondition(t.outcome == .absent && t.keys == ["a", "b"], "\(t)")
+    t = trial("ab") { keys, _ in keys < 2 ? shut : clockOnly }                                    // no Return without the field
+    precondition(t.outcome == .absent && t.keys == ["a", "b"], "\(t)")
+    t = trial("a\nb") { _, _ in shut }
+    precondition(t.outcome == .absent && t.keys.isEmpty, "\(t)")
+    t = trial("ab", allowed: false) { _, _ in shut }
+    precondition(t.outcome == .forbidden && t.keys.isEmpty, "\(t)")
+}
+print("OK: the lock screen gets the password only in its own field")
 // Steady noise from the first moment: without the floor a phrase starts and never ends.
 func phrases(_ floor: Bool) -> (Int, Bool) {
     var ears = Detector(), under = Floor(), ended = 0

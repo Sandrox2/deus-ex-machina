@@ -115,6 +115,8 @@ final class Line: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
         waiting.add(1, ordering: .relaxed)
         task.send(.data(data)) { [weak self] _ in self?.waiting.subtract(1, ordering: .relaxed) }
     }
+    // Not sound: it goes whatever is waiting.
+    func hand(_ data: Data) { task.send(.data(data)) { _ in } }
     func tell(_ message: [String: Any], then done: (@Sendable () -> Void)? = nil) {
         guard let data = try? JSONSerialization.data(withJSONObject: message) else { return }
         task.send(.string(String(decoding: data, as: UTF8.self))) { _ in done?() }

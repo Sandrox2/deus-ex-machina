@@ -3,6 +3,8 @@
 // tests/phone-virtual.js; the line is cut by tests/phone-proxy.js, as a network would.
 //   app-phone units      the sound code alone, in a second
 //   app-phone door       pairing, who is let in and the line, with the Mac's real server (scripts/test-mac.sh)
+//   app-phone lock       the Mac's lock screen, a made-up one. guess: too many wrong passwords. leave: hung up before it
+//                        opens. hand: locked and opened by somebody else before the end
 import AVFAudio
 import Combine
 import Foundation
@@ -12,6 +14,7 @@ let scenario = CommandLine.arguments[1]
 if scenario == "units" { Task { units(); await silence(); exit(0) }; dispatchMain() }
 let door = (Int(ProcessInfo.processInfo.environment["VOCE_PORTS"] ?? "") ?? 18790) + 1
 if scenario == "door" { Task { await doorstep(); exit(0) }; dispatchMain() }
+if ["lock", "guess", "leave", "hand"].contains(scenario) { Task { await lockScreen() }; dispatchMain() }
 let began = Date()
 func say(_ words: String) { print(String(format: "%6.2f  ", Date().timeIntervalSince(began)) + words) }
 func after(_ seconds: Double, _ work: @escaping @MainActor () -> Void) {
@@ -282,6 +285,61 @@ func silence() async {
     await sees(0, [false, false, false, false], "muted")
     sound.stop()
     print("OK: iPhone app: a dead microphone is noticed, a quiet room is not one")
+}
+
+// The Mac's lock screen, a made-up one (tests/mac/phone/main.swift): the button, a wrong password, the right one; or too
+// many wrong ones, and there is no button any more.
+@MainActor func lockScreen() async {
+    func check(_ yes: Bool, _ what: String) { if !yes { print("FAILED: " + what); exit(1) } }
+    let mac = Mac(origin: "http://127.0.0.1:\(door)", secret: "prova"), call = Call(mac, Sound())
+    func sees(_ what: String, _ yes: (Call.Face) -> Bool) async {
+        for _ in 0..<160 where !yes(call.face) { try? await Task.sleep(nanoseconds: 25_000_000) }
+        check(yes(call.face), what)
+    }
+    func wrong() async {
+        call.unlock(Data("sbagliata".utf8))
+        check(call.face.opening, "on its way")
+        await sees("a wrong password") { $0.wrong && !$0.opening }
+    }
+    call.start()
+    await sees("the button") { $0.locked && !$0.wrong && !$0.opening }
+    switch scenario {
+    case "guess":
+        for _ in 0..<5 { check(call.face.locked, "another try"); await wrong() }
+        check(!call.face.locked, "too many")
+        // Without the app, on a line of its own: the Mac does not even try. Nor is another call another chance.
+        let raw = Line(mac, call: "") { line, event in if case .open = event { line.hand(Data([2, 0, 0, 0]) + Data("sbagliata".utf8)) } }
+        raw.start()
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        raw.goodbye()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let next = Call(mac, Sound())
+        next.start()
+        for _ in 0..<80 where !next.face.connected { try? await Task.sleep(nanoseconds: 25_000_000) }
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        check(next.face.connected && !next.face.locked, "the same in the next call")
+        next.end()
+    case "leave":
+        call.unlock(Data("giusta è".utf8))
+        call.end()
+    case "hand":
+        call.unlock(Data("giusta è".utf8))
+        await sees("open") { !$0.locked }
+        await sees("locked by somebody") { $0.locked && !$0.wrong }
+        await sees("opened by somebody") { !$0.locked }
+        call.end()
+    default:
+        await wrong()
+        check(call.face.locked, "still locked")
+        call.unlock(Data("giusta è".utf8))
+        await sees("open") { !$0.locked && !$0.wrong && !$0.opening }
+        call.unlock(Data("di nuovo".utf8))
+        check(!call.face.opening, "an open Mac gets no password")
+        call.end()
+    }
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    print("OK: iPhone app: the lock screen, \(scenario)")
+    exit(0)
 }
 
 // The Mac's server is on the first port, with one code and the call "c1"; Tailscale on the second, somebody else's account

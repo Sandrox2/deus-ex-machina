@@ -13,6 +13,8 @@ import Foundation
         var stuck = false                        // nobody is going to answer: a new session can be asked for
         var muted = false, holding = false
         var deaf = false                         // the microphone gives nothing, and is being opened again
+        var locked = false                       // the Mac shows its lock screen, which a password from here can open
+        var opening = false, wrong = false       // a password is on its way; the last one did not open it
     }
     static let absent = "Il Mac non risponde.\nControlla che sia acceso e che Tailscale sia attivo sul telefono."
     static let unpaired = "Questo telefono non è più abbinato.\nSul Mac: menu di Voce › Chiama dal telefono… e inquadra il codice."
@@ -85,6 +87,7 @@ import Foundation
         from.end()
         sound.use(nil)
         letGo()
+        (face.locked, face.opening) = (false, false)        // the Mac says it again when the line is back
         let since = down ?? Date()
         down = since
         show(id.isEmpty ? "Collegamento…" : "Riconnessione…", "switch", 0)
@@ -123,6 +126,10 @@ import Foundation
             face.partial = ""
             face.rows = face.rows.suffix(39) + [Row(id: n, who: who, text: text)]
         case "parziale": face.partial = o["testo"] as? String ?? ""
+        case "mac":
+            var next = face
+            (next.locked, next.wrong, next.opening) = (o["bloccato"] as? Bool ?? false, o["sbagliata"] as? Bool ?? false, false)
+            if next != face { face = next }
         case "chiusa": end(o["testo"] as? String ?? "Chiamata chiusa dal Mac.")
         default: break
         }
@@ -173,6 +180,16 @@ import Foundation
     private func letGo() {
         face.holding = false
         sound.letGo()
+    }
+    // The Mac's password, straight from the keychain: the same four bytes as the sound, of another kind, then its letters.
+    func unlock(_ password: Data) {
+        guard face.locked, !face.opening, !password.isEmpty, let line, line.open else { return }
+        face.opening = true
+        line.hand(Data([2, 0, 0, 0]) + password)
+        Task {
+            try? await Task.sleep(nanoseconds: 15_000_000_000)      // the Mac answers in ten at most
+            if self.line === line { face.opening = false }
+        }
     }
     func newSession() {
         face.stuck = false

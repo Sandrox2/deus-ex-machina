@@ -7,14 +7,23 @@ extension Color {
 
 struct Home: View {
     @ObservedObject var model: Model
+    @State private var written = ""
     var body: some View {
         Group {
-            if let call = model.call { InCall(call: call, face: call.face, mute: model.mute, look: model.look) }
+            if let call = model.call {
+                InCall(call: call, face: call.face, mute: model.mute, look: model.look, unlock: model.unlock, change: { model.asking = true })
+            }
             else if model.mac == nil { Pairing(message: model.message, found: model.pair, refused: model.blind) }
             else { Ready(message: model.message, busy: model.busy, call: { Task { await model.dial() } }, look: model.look, forget: model.forget) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.black)
+        .alert("Password del Mac", isPresented: $model.asking) {
+            SecureField("Password", text: $written)
+            Button("Salva") { model.keep(written); written = "" }
+            Button("Annulla", role: .cancel) { written = "" }
+        } message: { Text("Resta solo in questo telefono, dietro Face ID: non va su iCloud e il Mac non la conserva.") }
+        .alert(model.trouble ?? "", isPresented: Binding(get: { model.trouble != nil }, set: { if !$0 { model.trouble = nil } })) {}
     }
 }
 
@@ -84,7 +93,7 @@ struct Ready: View {
 struct InCall: View {
     let call: Call?
     @State var face: Call.Face
-    let mute: (Bool) -> Void, look: () -> Void
+    let mute: (Bool) -> Void, look: () -> Void, unlock: () -> Void, change: () -> Void
     @GestureState private var pressed = false
     @Environment(\.scenePhase) private var phase
     private var closed: Bool { face.muted && !face.holding }
@@ -97,6 +106,10 @@ struct InCall: View {
             }
             .font(.subheadline).padding(.vertical, 12)
             ScrollView { Said(rows: face.rows, partial: face.partial) }.defaultScrollAnchor(.bottom)
+            if face.locked {
+                if face.wrong { Button("Cambia la password", action: change).font(.callout).foregroundStyle(.secondary).padding(.bottom, 14) }
+                Wide(text: face.opening ? "Sblocco il Mac…" : "Sblocca il Mac", icon: "lock.open.fill", on: false).onTapGesture(perform: unlock)
+            }
             if face.stuck { Wide(text: "Apri una nuova sessione di Claude", on: false).onTapGesture { call?.newSession() } }
             if face.muted {
                 Wide(text: "Tieni premuto e parla", on: face.holding)
@@ -137,9 +150,15 @@ private struct Words: View {
     }
 }
 private struct Wide: View {
-    let text: String, on: Bool
+    let text: String
+    var icon: String?
+    let on: Bool
     var body: some View {
-        Text(text).font(.headline).foregroundStyle(on ? .black : .white).frame(maxWidth: .infinity).padding(.vertical, 22)
+        HStack(spacing: 10) {
+            if let icon { Image(systemName: icon) }
+            Text(text)
+        }
+        .font(.headline).foregroundStyle(on ? .black : .white).frame(maxWidth: .infinity).padding(.vertical, 22)
             .background(on ? Color.mine : Color(white: 0.17), in: .rect(cornerRadius: 18)).padding(.horizontal, 20).padding(.bottom, 12)
     }
 }
