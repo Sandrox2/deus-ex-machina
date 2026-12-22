@@ -67,6 +67,7 @@ near || { echo "The iPhone is not here: same Wi-Fi as the Mac, or a cable."; exi
 # Xcode signs again with the permit it has, even if it ends tomorrow. Put aside, it asks for a new one.
 expiry() { security cms -D -i "$1" 2>/dev/null | plutil -extract "$2" raw - 2>/dev/null || true; }
 mkdir -p build/old-permits
+find build/old-permits -name '*.mobileprovision' -mtime +30 -delete
 for permit in ~/Library/Developer/Xcode/UserData/"Provisioning Profiles"/*.mobileprovision; do
   if [[ -f "$permit" && "$(expiry "$permit" Entitlements.application-identifier)" == "$team.$bundle" ]]; then mv "$permit" build/old-permits/; fi
 done

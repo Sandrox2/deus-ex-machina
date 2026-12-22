@@ -311,7 +311,7 @@ import ServiceManagement
         renewItem.toolTip = "Con un account Apple gratuito iOS la apre per sette giorni. Voce la rinnova da sola una volta al giorno, se il telefono è sul Wi-Fi del Mac o attaccato. Un clic lo fa adesso."
         settings.addItem(renewItem)
         phoneApp.changed = { [weak self] in self?.render() }
-        phoneApp.tell = { [weak self] in self?.capsule.caption($0, final: true, accent: true, seconds: 6) }
+        phoneApp.tell = { [weak self] in self?.tell($0, seconds: 6) }
         forgetItem.target = self
         settings.addItem(forgetItem)
         capsuleItem.target = self
@@ -385,6 +385,12 @@ import ServiceManagement
     // Dictation: the key held alone, while no conversation is listening. `defaults write com.lemons.voce dictationKey`
     // takes leftControl (default), rightControl, rightOption, leftOption, rightCommand, leftCommand, fn or none.
     var dictationKey: String { UserDefaults.standard.string(forKey: "dictationKey") ?? "leftControl" }
+    // Something to know, on the capsule for as long as it takes to read it. With the capsule hidden it stays in the menu.
+    func tell(_ message: String, seconds: TimeInterval = 4, stays: Bool = false) {
+        Trace.write("notice: " + message.prefix(40))
+        if stays || capsule.banned { notice = message } else { capsule.caption(message, final: true, accent: true, seconds: seconds) }
+        render()
+    }
     func setUpDictation() {
         dictation.allowed = { [weak self] in self?.conversation == nil && self?.applied == false }
         dictation.onState = { [weak self] name, level in
@@ -408,12 +414,7 @@ import ServiceManagement
             self?.history.dictated(text, show: true)
         }
         // Said for as long as it takes to read it. A missing permission stays: without it there is no dictation.
-        dictation.onNotice = { [weak self] message in
-            Trace.write("notice: " + message.prefix(40))
-            if message == Dictation.trustNotice || self?.capsule.banned == true { self?.notice = message }
-            else { self?.capsule.caption(message, final: true, accent: true, seconds: 4) }
-            self?.render()
-        }
+        dictation.onNotice = { [weak self] in self?.tell($0, stays: $0 == Dictation.trustNotice) }
         dictation.onKept = { [weak self] in self?.capsule.caption($0, final: true, accent: true) }
         dictation.conversing = { [weak self] in self?.conversation != nil && self?.phone.calling == false }
         dictation.onTalk = { [weak self] event, tap in
