@@ -5,11 +5,14 @@ import Cocoa
 // Somewhere words can be written. The app has one kind, Place; the tests make their own.
 protocol Spot {
     var pid: pid_t { get }
+    var selects: Bool { get }           // something is selected in it
     func isSame(as other: any Spot) -> Bool
+    func sharesWindow(with other: any Spot) -> Bool
     func before(_ ours: String) -> Place.Before
     func needsSpace() -> Bool?
     func leaves(by point: CGPoint) -> Bool
     func takeBack(_ ours: String, go: () -> Bool) -> Bool
+    func deselect(after ours: String) -> Bool
     func type(_ text: String)
     func erase(_ count: Int)
 }
@@ -19,6 +22,7 @@ struct Place: Spot {
     enum Before { case ours(selected: Bool), changed, unknown }
     let pid: pid_t
     private let element: AXUIElement
+    private let window: AXUIElement?
     private let readable: Bool      // its text can be read back; a terminal hands over its whole screen instead
 
     private static let system: AXUIElement = {
@@ -43,7 +47,7 @@ struct Place: Spot {
         let element = found as! AXUIElement
         var pid: pid_t = 0
         guard AXUIElementGetPid(element, &pid) == .success, pid != getpid(), takesText(element) else { return nil }
-        return Place(pid: pid, element: element, readable: writable(element, kAXValueAttribute))
+        return Place(pid: pid, element: element, window: other(element, kAXWindowAttribute), readable: writable(element, kAXValueAttribute))
     }
     private static func takesText(_ element: AXUIElement) -> Bool {
         LiveText.editable(role: read(element, kAXRoleAttribute) as? String ?? "",
@@ -96,31 +100,40 @@ struct Place: Spot {
         guard cursor.location > 0 else { return false }
         return text(before: cursor, 1)?.last.map(LiveText.needsSpace)
     }
+    var selects: Bool { cursor().map { $0.length > 0 } ?? false }
     func isSame(as other: any Spot) -> Bool { (other as? Place).map { CFEqual(element, $0.element) } ?? false }
+    func sharesWindow(with other: any Spot) -> Bool {
+        guard let its = (other as? Place)?.window, let window else { return window == nil && (other as? Place)?.window == nil }
+        return CFEqual(window, its)
+    }
     func type(_ text: String) { Keyboard.type(text, to: pid) }
     func erase(_ count: Int) { Keyboard.erase(count, to: pid) }
 
-    // Does a click here lead out of this field, to another app, window, tab or box? Anything else in the same window is a
-    // no: it may be the button that sends what has just been written, and the words must be there.
+    // Does a click here lead out of this field, to another app, window, tab, page or box? A button in the same window is a
+    // no: it may be the one that sends what has just been written, and the words must be there. So is whatever says nothing.
     func leaves(by point: CGPoint) -> Bool {
         var found: AXUIElement?, owner: pid_t = 0
         guard AXUIElementCopyElementAtPosition(Self.system, Float(point.x), Float(point.y), &found) == .success, let under = found,
               AXUIElementGetPid(under, &owner) == .success, owner != getpid(),
               let role = Self.read(under, kAXRoleAttribute) as? String, !role.hasPrefix("AXMenu") else { return false }
         if owner != pid { return true }
-        if let mine = Self.other(element, kAXWindowAttribute),
-           let its = role == kAXWindowRole ? under : Self.other(under, kAXWindowAttribute), !CFEqual(mine, its) { return true }
-        let above = Self.other(under, kAXParentAttribute)
-        if [under, above].compactMap({ $0 }).contains(where: { Self.read($0, kAXSubroleAttribute) as? String == "AXTabButton" }) { return true }
-        guard Self.takesText(under) else { return false }
-        // Another box, or a line of this one.
-        var one: AXUIElement? = under
-        for _ in 0..<12 {
-            guard let this = one else { return true }
-            if CFEqual(this, element) { return false }
-            one = Self.other(this, kAXParentAttribute)
+        if let window, let its = role == kAXWindowRole ? under : Self.other(under, kAXWindowAttribute), !CFEqual(window, its) { return true }
+        // From there up to what holds this field as well.
+        let mine = Self.line(up: element) { _ in false }
+        let way = Self.line(up: under) { one in mine.contains { CFEqual($0, one) } }
+        if let last = way.last, CFEqual(last, element) { return false }     // a line, or a link, of this very field
+        for one in way.dropLast() {
+            let role = Self.read(one, kAXRoleAttribute) as? String ?? ""
+            if role.hasSuffix("Button") || role == kAXCheckBoxRole { return Self.read(one, kAXSubroleAttribute) as? String == "AXTabButton" }
+            if ["AXLink", kAXRowRole, kAXCellRole].contains(role) { return true }       // another page, note or conversation
         }
-        return true
+        return Self.takesText(under)
+    }
+    // An element and what it is in, as far as the first one that `ends`.
+    private static func line(up element: AXUIElement, ends: (AXUIElement) -> Bool) -> [AXUIElement] {
+        var line = [element]
+        while line.count < 40, let last = line.last, !ends(last), let above = other(last, kAXParentAttribute) { line.append(above) }
+        return line
     }
 
     // Our text out of the field again, while it still has the keyboard: a click is waiting to go elsewhere, and `go` holds
@@ -134,17 +147,38 @@ struct Place: Spot {
             erase(ours.count)
             return true
         }
-        let count = ours.utf16.count
-        guard cursor.location >= count, let there = text(before: cursor, count), LiveText.same(there, ours), go(),
-              select(CFRange(location: cursor.location - count, length: count + cursor.length)) else { return false }
+        let count = ours.utf16.count, start = cursor.location - count
+        guard start >= 0, let there = text(before: cursor, count), LiveText.same(there, ours), go() else { return false }
+        // What follows the cursor and is selected is the completion of an address bar: Live comes here with nothing else.
+        guard select(CFRange(location: start, length: count + cursor.length)) else {
+            _ = select(cursor)
+            return false
+        }
         erase(1)
-        for _ in 0..<20 where self.cursor()?.location != cursor.location - count || self.cursor()?.length != 0 { usleep(5000) }
+        _ = shows(CFRange(location: start, length: 0))
         return true
     }
+
+    // What is selected stays there: the cursor goes back after our words, or after the selection if they are elsewhere.
+    func deselect(after ours: String) -> Bool {
+        guard let cursor = cursor() else { return false }
+        if case .ours = before(ours) { return select(CFRange(location: cursor.location, length: 0)) }
+        return select(CFRange(location: cursor.location + cursor.length, length: 0))
+    }
+    // An app may say yes and take a moment, or say yes and do nothing: only what the field shows counts.
     private func select(_ range: CFRange) -> Bool {
-        var range = range
-        guard let value = AXValueCreate(.cfRange, &range) else { return false }
-        return AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) == .success
+        var wanted = range
+        guard let value = AXValueCreate(.cfRange, &wanted),
+              AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) == .success else { return false }
+        return shows(range)
+    }
+    private func shows(_ range: CFRange) -> Bool {
+        let limit = ProcessInfo.processInfo.systemUptime + 0.1
+        repeat {
+            if let now = cursor(), now.location == range.location, now.length == range.length { return true }
+            usleep(3000)
+        } while ProcessInfo.processInfo.systemUptime < limit
+        return false
     }
 }
 
@@ -170,7 +204,8 @@ enum Keyboard {
 // be shown (src/ears/dettato.py); the difference is typed where the cursor is. Where nothing can be typed the words
 // show in the capsule and the text is pasted at the release, as it always was.
 // The user may go anywhere meanwhile. The words are in the field where they began, as long as the user is there. When the
-// user leaves it they are taken back, and the release writes them, all of them, where the user is then.
+// user leaves it they are taken back, and the release writes them, all of them, where the user is then. Only what this
+// dictation typed is ever erased, and only while nothing suggests that it is no longer there.
 @MainActor final class Live {
     private let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     private let network: URLSession
@@ -180,6 +215,8 @@ enum Keyboard {
     var focus: () -> (any Spot)? = { Place.current() ?? { Place.wake(); return nil }() }
     var paste: (String) -> Bool = Paste.insert
     var clock: () -> Date = Date.init
+    // A finger on the mouse button, or on Command while an app is being chosen: the user has not arrived yet.
+    var reaching: (_ choosing: Bool) -> Bool = { NSEvent.pressedMouseButtons != 0 || $0 && NSEvent.modifierFlags.contains(.command) }
     private var sent = 0
     private var lost = false            // the service was restarted or has no Parakeet: all the audio goes at the end
     private var over = false
@@ -189,7 +226,18 @@ enum Keyboard {
     private var home: (any Spot)?      // the field the words are written in while they are said
     private var away = false            // the user is somewhere else: the words wait for the release
     private var taken = false           // they were taken back
-    enum Act { case click, letter, blank }      // a click or a shortcut; a character typed; a space, Return or Tab typed
+    // A click or a shortcut; a character typed; a space, Return or Tab typed.
+    enum Act {
+        case click, letter, blank
+        static let returns = [kVK_Return, kVK_ANSI_KeypadEnter]
+        // With Command or Control it is a shortcut, and an arrow only moves the cursor: nothing was typed. Return is Return
+        // whatever goes with it.
+        init(_ key: Int, _ flags: CGEventFlags) {
+            let moves = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown].contains(key)
+                || !flags.isDisjoint(with: [.maskCommand, .maskControl])
+            self = Self.returns.contains(key) ? .blank : moves ? .click : [kVK_Space, kVK_Tab].contains(key) ? .blank : .letter
+        }
+    }
     private var acted: Act?             // the last thing the user did besides speaking
     private var clicked = Date.distantPast
     private var rest = false            // a long text is written a piece at a time: there is more
@@ -236,6 +284,10 @@ enum Keyboard {
         guard let whole = await post("detta/\(id)/parziale/\(sent)", fresh, timeout: 5) else { lost = !over; return }
         sent += fresh.count
         passes += 1
+        heard(whole)
+    }
+    // What the ears have understood so far. It is written, or else the capsule shows it.
+    func heard(_ whole: String) {
         shown = whole
         guard !over else { return }
         if write(whole) {
@@ -269,11 +321,20 @@ enum Keyboard {
         acted = act
     }
 
-    // A click or a shortcut is about to reach an app (Passage). If it leaves the field, this is the last moment to take
-    // the words back.
-    func leaving(to point: CGPoint?, go: () -> Bool) {
-        guard let home, !away, let place = focus(), place.isSame(as: home), acted == nil || isOurs(place),
-              point.map(place.leaves) ?? true else { return }
+    // A click or a key is about to reach an app (Passage). If it leads out of the field, this is the last moment to take
+    // the words back. A key about to be typed only tells where the user is: a gesture leads elsewhere and nobody hears of it.
+    func leaving(_ way: Passage.Way, go: () -> Bool) {
+        guard home != nil, !away else { return }
+        let place = focus(), here = place.map(isHome) ?? false
+        if case .key = way {
+            if go(), !here {
+                away = true
+                moves += 1
+            }
+            return
+        }
+        guard here, let place, acted == nil || isOurs(place) else { return }
+        if case .click(let point) = way, !place.leaves(by: point) { return }
         away = true
         clicked = clock()
         moves += 1
@@ -287,9 +348,21 @@ enum Keyboard {
     // user does, a prompt just sent or another field. With nothing written yet, the new place is the right one.
     func leave() { if home != nil && !away && !text.typed.isEmpty { left = true } }
 
-    // The key is up. The whole text, or nil when the service does not answer.
+    // The key is up. What has been heard so far goes at once where the user is, if it is not there yet: whatever the user
+    // does while the last reading is on its way, this is the field.
+    func land() async {
+        await arrived()
+        if away || home == nil, !shown.isEmpty { _ = await put(shown) }
+    }
+    // The whole text, or nil when the service does not answer.
     func finish(_ samples: [Float]) async -> String? {
         over = true
+        async let landed: Void = land()
+        let whole = await read(samples)
+        await landed
+        return whole
+    }
+    private func read(_ samples: [Float]) async -> String? {
         await pass?.value
         var whole: String?
         if !lost { whole = await post("detta/\(id)/fine/\(sent)", Array(samples.dropFirst(sent)), timeout: 60) }
@@ -300,12 +373,28 @@ enum Keyboard {
 
     // Until the window just clicked has the keyboard, the one left behind still answers.
     static let arrives = 0.35, takenBack = 0.8
+    private func arrived() async {
+        for _ in 0..<60 {
+            guard !left, reaching(taken) else { break }
+            clicked = clock()
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        let coming = Self.arrives - clock().timeIntervalSince(clicked)
+        if coming > 0 { try? await Task.sleep(nanoseconds: UInt64(coming * 1e9)) }
+    }
+    // All of it, a piece at a time. False when it was not written, or not to the end.
+    private func put(_ whole: String) async -> Bool {
+        while !left && write(whole, released: true) {
+            guard rest else { return true }
+            try? await Task.sleep(nanoseconds: 15_000_000)
+        }
+        return false
+    }
 
     enum Outcome { case written, clipboard, history }
     // The last word on the text: where the first ones are, or all of it where the user has gone.
     func settle(_ whole: String) async -> Outcome {
-        let coming = Self.arrives - clock().timeIntervalSince(clicked)
-        if coming > 0 { try? await Task.sleep(nanoseconds: UInt64(coming * 1e9)) }
+        await arrived()
         // The app may still be drawing the last words: a moment, before concluding that it changed them.
         for _ in 0..<3 {
             let erase = text.step(to: whole).erase
@@ -313,15 +402,12 @@ enum Keyboard {
                   case .changed? = focus()?.before(String(text.typed.suffix(erase))) else { break }
             try? await Task.sleep(nanoseconds: 60_000_000)
         }
-        while !left && write(whole, released: true) {
-            guard rest else { return .written }
-            try? await Task.sleep(nanoseconds: 15_000_000)
-        }
+        if await put(whole) { return .written }
         // The user is already doing something else, or the app does not say where a cursor that nobody moved is.
         if left || home != nil && !away { return text.says(whole) ? .written : .history }
         // Nothing takes text here, as far as the app says. It is pasted; if the words were somewhere else before, the
         // capsule also says where to find them.
-        let moved = home != nil
+        let moved = typed > 0
         text.restart()
         let words = text.wanted(whole)
         guard words.allSatisfy(\.isWhitespace) || paste(words) else { return .clipboard }
@@ -335,28 +421,30 @@ enum Keyboard {
         if asked { Task { _ = await post("detta/\(id)/stop/0", [], timeout: 2) } }
     }
 
+    // Our words, and right after them the cursor.
     private func isOurs(_ place: any Spot) -> Bool {
-        if case .ours = place.before(text.typed) { return true }
+        if case .ours(selected: false) = place.before(text.typed) { return true }
         return false
     }
     // Still the field of the first words? An app that draws its field again may hand out a new element for it.
     private func isHome(_ place: any Spot) -> Bool {
         guard let home, !place.isSame(as: home) else { return true }
-        guard place.pid == home.pid else { return false }
+        guard place.pid == home.pid, place.sharesWindow(with: home) else { return false }
         switch place.before(text.typed) {
         case .ours: return true
         case .changed: return false
-        case .unknown: return acted == nil && !away
+        case .unknown: return acted == nil && !away && place.needsSpace() == nil      // it cannot be read: an empty one can
         }
     }
 
     // As much of a long text as goes in one after the other: a terminal takes a burst for something pasted.
     static let atOnce = 400
 
-    // False when nothing was written: no field, or not the one of the first words and the key is still down.
+    // False when nothing was written: no field, or with the key still down not the one of the first words, or one where
+    // the user has just selected something.
     func write(_ whole: String, released: Bool = false) -> Bool {
         if !released {
-            if taken && NSEvent.modifierFlags.contains(.command) { clicked = clock() }     // choosing an app with Command-Tab
+            if reaching(taken) { clicked = clock() }
             if clock().timeIntervalSince(clicked) < (taken ? Self.takenBack : Self.arrives) { return false }
         }
         guard let place = focus() else {
@@ -373,9 +461,15 @@ enum Keyboard {
         away = false
         taken = false
         if let act = acted {
+            // Selected while speaking, to copy it as far as anyone knows: nothing is typed over it. At the release the words
+            // take its place, as anything pasted would, unless they are in this field already: then they go on beside it.
+            if place.selects {
+                away = !released
+                guard released, !text.isHere || place.deselect(after: text.typed) else { return false }
+            }
             // Unless the words are still right before the cursor, it is somewhere new. A field that cannot be read does not
             // say what is there: after a letter typed by hand, or a click that may have moved nothing, a space.
-            if !isOurs(place) { text.move(space: place.needsSpace() ?? (act == .letter || !text.typed.isEmpty)) }
+            if !isOurs(place) { text.move(space: place.needsSpace() ?? (act == .letter || text.isHere)) }
             acted = nil
         }
         var (erase, more) = text.step(to: whole)

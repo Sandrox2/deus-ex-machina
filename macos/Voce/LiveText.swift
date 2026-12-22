@@ -37,6 +37,7 @@ struct LiveText {
     }
 
     mutating func wrote(_ text: String) { typed = text }
+    var isHere: Bool { !typed.isEmpty || left > closed }        // something of this dictation is in the field
 
     // The cursor moved inside the field. What is written stays, the next words go to the new spot.
     mutating func move(space: Bool) {

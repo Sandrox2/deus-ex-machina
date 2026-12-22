@@ -64,7 +64,9 @@ final class Recorder {
     private var samples = [Float]()
     private var peak: Float = 0
     private var on = false
+    private var turn = 0                // which dictation
     private var changes = 0
+    var onLost: (() -> Void)?
 
     private func build() throws -> AVAudioEngine {
         let made = AVAudioEngine()
@@ -81,18 +83,23 @@ final class Recorder {
             self.lock.unlock()
         }
         made.prepare()
-        // Another microphone was plugged in or chosen, or a page changed how this one works: a fresh engine. A dictation
-        // goes on with it, after what was already said.
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: made,
-                                                          queue: .main) { [weak self] _ in
-            guard let self else { return }
-            self.discard()
-            guard self.on, self.changes < 5 else { return }
-            self.changes += 1
-            try? self.build().start()
-        }
+                                                          queue: .main) { [weak self] _ in self?.change() }
         engine = made
         return made
+    }
+
+    // Another microphone was plugged in or chosen, or a page changed how this one works: a fresh engine. A dictation goes
+    // on with it, after what was already said. Right after a change there may be nothing to open yet: again in a moment.
+    private func change() {
+        discard()
+        lock.lock(); peak = 0; lock.unlock()
+        guard on else { return }
+        changes += 1
+        guard changes <= 10 else { onLost?(); return }
+        if (try? build().start()) != nil { return }
+        let now = turn
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in if let self, self.turn == now { self.change() } }
     }
 
     private func discard() {
@@ -110,6 +117,7 @@ final class Recorder {
             try build().start()
         }
         on = true
+        turn += 1
         changes = 0
     }
 
@@ -229,6 +237,12 @@ enum Paste {
         keys.onModifier = { [weak self] code, flags in MainActor.assumeIsolated { self?.modifier(code, flags) } }
         keys.onKey = { [weak self] code, flags in MainActor.assumeIsolated { self?.key(code, flags) } }
         keys.onMouse = { [weak self] in MainActor.assumeIsolated { self?.other() } }
+        recorder.onLost = { [weak self] in
+            MainActor.assumeIsolated {
+                self?.onNotice?("Microfono perso: scrivo quello che hai detto")
+                self?.finish()
+            }
+        }
     }
 
     // "none" switches dictation off. Escape twice keeps working either way.
@@ -280,8 +294,8 @@ enum Paste {
         guard passage == nil, talking || recording else { return }
         guard hold?.latched == true || live?.shown.isEmpty == false
             || key?.held(at: ProcessInfo.processInfo.systemUptime) ?? 0 >= KeyHold.certain else { return }
-        passage = Passage(without: key?.holding == true ? key?.flags ?? 0 : 0) { [weak self] point, go in
-            self?.live?.leaving(to: point, go: go)
+        passage = Passage(without: key?.holding == true ? key?.flags ?? 0 : 0) { [weak self] way, go in
+            self?.live?.leaving(way, go: go)
         }
         passage?.start()
     }
@@ -305,12 +319,9 @@ enum Paste {
     }
 
     private func key(_ code: UInt16, _ flags: CGEventFlags) {
-        // With Command or Control it is a shortcut, and an arrow only moves the cursor: nothing was typed.
-        let moves = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown].contains(Int(code))
-            || !flags.isDisjoint(with: [.maskCommand, .maskControl])
-        let blank = [kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab].contains(Int(code))
-        other(escape: code == UInt16(kVK_Escape), act: moves ? .click : blank ? .blank : .letter)
-        if code == UInt16(kVK_Escape), escape.press(at: ProcessInfo.processInfo.systemUptime) { onDoubleEscape?() }
+        let escapes = Int(code) == kVK_Escape
+        other(escape: escapes, act: Live.Act(Int(code), flags))
+        if escapes, escape.press(at: ProcessInfo.processInfo.systemUptime) { onDoubleEscape?() }
     }
 
     private func handle(_ event: KeyHold.Event?) {
