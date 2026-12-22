@@ -11,6 +11,7 @@ import difflib
 import json
 import re
 import subprocess
+import tempfile
 import threading
 import time
 import unicodedata
@@ -283,6 +284,64 @@ def elenca(nome, candidati):
     return f"a schermo per «{_corto(nome, 60)}»: " + "; ".join(
         f"{i}) {c['ruolo']} «{c['etichetta']}»" + ("" if c["visibile"] else " (fuori vista, nella pagina)")
         for i, c in enumerate(candidati, 1))
+
+
+# --- «Guarda», «seguimi» ---
+# «Guarda, secondo me…» è un modo di dire e «guarda cosa ho domani» parla dell'agenda: serve anche qualcosa che stia
+# sullo schermo, oppure la parola da sola.
+SCHERMO = (r"(?:mac|schermo|schermata|monitor|qui|qua|finestra|pagina|davanti|screen|here|"
+           r"this(?!\s+(?:week|month|year|time|morning|afternoon|evening|weekend)\b)|"
+           r"quest[oaie](?!\s+(?:sera|mattina|pomeriggio|notte|settimana|volta|mese|anno|fine|weekend|giorni)\b)|"
+           r"(?:cosa|quello\s+che)\s+(?:sto\s+\w+ndo|vedo|ho\s+(?:aperto|scritto))|cosa\s+c['’]è(?:\s+scritto|\s*(?:$|[.?!])))")
+VEDERE = re.compile(
+    r"^\W*(?:(?:ok|okay|allora|ora|adesso|dai|ehi|claude|e)\W+)*(?:guarda|guardalo|guardala|vedi|dai\s+un['’\s]*occhiata|look)"
+    r"(?:\s+(?:un\s+(?:po['’]?|attimo|momento)|adesso|ora|bene|here))*\W*$|"
+    r"\b(?:guarda(?:mi)?|guardi|guardare|vedi(?!\s+di\b)|leggi|osserva|occhiata|look\s+at|see|read|"
+    r"(?:puoi|potresti|riesci\s+a|prova\s+a|ti\s+faccio)\s+(?:vedere|leggere))\b[^.?!]{0,30}?\b" + SCHERMO + r"(?!\w)|"
+    r"\b(?:cosa|che)\s+vedi\b|\b(?:lo|la|li|le|mi)\s+vedi(?=\s*(?:$|[?.!,]|(?:qui|qua|anche|adesso|ora|bene)\b))|"
+    r"\bcosa\s+(?:c['’]è|ho)\s+(?:qui|qua|davanti|aperto|(?:a|su|sullo|sul|nello|in)\s+(?:quest[oa]\s+)?"
+    r"(?:schermo|schermata|monitor|mac|video|pagina|finestra))\b|\bwhat\s+do\s+you\s+see\b", re.I)
+# «Mi segui?» e «segui quello che c'è scritto» non chiedono di guardare che cosa fa.
+SEGUIRE = re.compile(
+    r"\bseguimi\b(?!\s+(?:(?:anche\s+)?su\s+(?!quest)|nel\s+(?:ragionamento|discorso)\b))|"
+    r"\bmi\s+segui\s+(?:passo|mentre|nel\s+fare|sullo\s+schermo|sul\s+mac)\b|"
+    r"\bsegui\s+(?:passo|(?:quello\s+che|cosa|ciò\s+che)\s+(?:sto|faccio)|i\s+miei\s+(?:passi|passaggi|clic|movimenti)|"
+    r"lo\s+schermo|il\s+mac)\b|\bguarda\s+(?:come|cosa|quello\s+che)\s+faccio\b|"
+    r"\bfollow\s+(?:me(?!\s+on\b)|along|what\s+i)\b|\bwatch\s+(?:me|what\s+i)\b", re.I)
+# «Basta cliccare su Salva?» e «ho finito il primo campo» sono passi, non la fine: conta la parola da sola. Nel dubbio
+# si continua: la frase arriva comunque a Claude, che smette quando la capisce così.
+PRIMA = r"^\W*(?:(?:ok|okay|va\s+bene|perfetto|no|ecco|grazie|allora|dai|claude)\W+)*"
+DOPO = r"(?:\s+(?:così|qui|qua|grazie|pure|tutto|ora|adesso|per\s+(?:ora|adesso|oggi)))*\s*(?:$|[,.;!…])"
+BASTA = re.compile(
+    PRIMA + r"(?:(?:stop|fermati)\b|(?:basta|smetti|smettila|finito|enough)" + DOPO + r")|"
+    r"(?<!non )\bbasta\s+così" + DOPO + r"|(?<!non )(?<!quando )(?<!appena )(?<!se )\b(?:ho|abbiamo)\s+finito" + DOPO + r"|"
+    r"\bbasta\s+(?:seguirmi|guardare)\b|\bsmett\w*\s+di\s+(?:seguir|guardar)\w*|\bnon\s+(?:mi\s+seguire|seguirmi)\b|"
+    r"\bstop\s+(?:following|watching)\b", re.I)
+
+
+def vuole_vedere(frase):
+    """L'utente chiede di guardare lo schermo: l'immagine parte con la frase, presa mentre parla."""
+    return bool(VEDERE.search(str(frase)) or SEGUIRE.search(str(frase)))
+
+
+def vuole_guida(frase):
+    """L'utente chiede di essere seguito passo passo."""
+    return bool(SEGUIRE.search(str(frase)))
+
+
+def basta_guida(frase):
+    """L'utente, che si faceva seguire, dice che ha finito."""
+    return bool(BASTA.search(str(frase)))
+
+
+def foto(lato=1600):
+    """Tutto lo schermo in JPEG, in memoria: circa 0,15 secondi. None se non si riesce a prenderlo."""
+    with tempfile.TemporaryDirectory(prefix="voce-occhi-") as cartella:
+        percorso = Path(cartella) / "schermo.jpg"
+        try:
+            return percorso.read_bytes() if fotografa_schermo(percorso, lato) else None
+        except (OSError, subprocess.SubprocessError):
+            return None
 
 
 def fotografa_schermo(percorso, lato=1600):

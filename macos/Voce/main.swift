@@ -11,7 +11,41 @@ import ServiceManagement
         f.dateFormat = "HH:mm"
         return f
     }()
+    /// What the session with the voice is doing, and the sessions to pass it to with one click.
+    private func fillSessions(_ menu: NSMenu) {
+        menu.removeAllItems()
+        func line(_ title: String) {
+            let row = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            row.isEnabled = false
+            menu.addItem(row)
+        }
+        line(claude.detail)
+        menu.addItem(.separator())
+        for other in claude.others {
+            let row = NSMenuItem(title: "Passa la voce a «\(Session.short(other.name.isEmpty ? "sessione \(other.pid)" : other.name, 40))»",
+                                 action: #selector(moveVoice(_:)), keyEquivalent: "")
+            row.target = self
+            row.representedObject = other.pid
+            menu.addItem(row)
+        }
+        line(claude.others.isEmpty ? "Per passarla a un’altra finestra scrivi lì «voce»" : "Per un’altra finestra ancora scrivi lì «voce»")
+    }
+    @objc func moveVoice(_ sender: NSMenuItem) {
+        guard let pid = sender.representedObject as? Int else { return }
+        var request = URLRequest(url: Connection.home.appendingPathComponent("passa/\(pid)"), timeoutInterval: 2)
+        request.httpMethod = "POST"
+        request.httpBody = Data()
+        Task { @MainActor in
+            let reply = try? await session.data(for: request).0
+            let done = reply.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["ok"] as? Bool == true
+            Trace.write(done ? "voice moved from the menu" : "voice not moved: that session no longer waits")
+            if !done { capsule.caption("Quella sessione non aspetta più: scrivi lì «voce»", final: true, accent: true) }
+            try? await Task.sleep(nanoseconds: 400_000_000)     // it takes the voice within a quarter of a second
+            check()
+        }
+    }
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === sessionMenu { return fillSessions(menu) }
         guard menu === notesMenu else { return }
         menu.removeAllItems()
         let items = history.store.items
@@ -142,8 +176,13 @@ import ServiceManagement
     let handsItem = NSMenuItem(title: "Mani: controllo del Mac", action: #selector(toggleHands), keyEquivalent: "")
     let anywayItem = NSMenuItem(title: "Ascolta comunque", action: #selector(listenAnyway), keyEquivalent: "")
     let infoItem = NSMenuItem(title: "Connessione…", action: nil, keyEquivalent: "")
+    // Which session has the voice, what it is doing, and the others the voice can move to.
+    var claude = Session()
+    let sessionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let sessionMenu = NSMenu()
     let startup = NSMenuItem(title: "Nuova sessione di Claude a voce", action: #selector(startAssistant), keyEquivalent: "n")
     let dictationItem = NSMenuItem(title: "Dettatura · tieni ⌃ o due tocchi", action: #selector(toggleDictation), keyEquivalent: "")
+    let liveItem = NSMenuItem(title: "Scrivi mentre parlo", action: #selector(toggleLive), keyEquivalent: "")
     let loginItem = NSMenuItem(title: "Apri Voce all’avvio del Mac", action: #selector(toggleLogin), keyEquivalent: "")
     // Which engine transcribes depends on the language: fixed Italian or English waits about half a second for a model
     // that accepts a language, Automatic is Parakeet alone in a tenth of a second. The ears own the choice.
@@ -200,6 +239,11 @@ import ServiceManagement
         menu.autoenablesItems = false
         infoItem.isEnabled = false
         menu.addItem(infoItem)
+        sessionMenu.delegate = self
+        sessionMenu.autoenablesItems = false
+        sessionItem.submenu = sessionMenu
+        sessionItem.isHidden = true
+        menu.addItem(sessionItem)
         let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "dev"
         let revision = Bundle.main.object(forInfoDictionaryKey:"GitCommit") as? String ?? "local"
         let build = NSMenuItem(title:"Voce " + version + " · " + revision.prefix(8), action:nil, keyEquivalent:"")
@@ -232,6 +276,9 @@ import ServiceManagement
         dictationItem.target = self
         dictationItem.toolTip = "Senza una conversazione in ascolto. Tieni premuto ⌃, parla, rilascia. Oppure due tocchi di ⌃, parla quanto vuoi, un altro tocco per finire (Esc annulla). Il testo viene scritto dove sta il cursore, trascritto da Parakeet su questo Mac."
         settings.addItem(dictationItem)
+        liveItem.target = self
+        liveItem.toolTip = "Le parole compaiono mentre le dici e si correggono al rilascio. Senza la spunta il testo arriva tutto insieme alla fine."
+        settings.addItem(liveItem)
         let languageMenu = NSMenu()
         languageMenu.autoenablesItems = false
         for (_, row) in languageItems { row.target = self; languageMenu.addItem(row) }
@@ -310,6 +357,8 @@ import ServiceManagement
             if changed { self.render() }
             else { self.capsule.update(self.label, activity: self.activity, wantsMic: self.conversing, level: level, dictating: true) }
         }
+        dictation.writesLive = { UserDefaults.standard.object(forKey: "liveDictation") as? Bool ?? true }
+        dictation.onWords = { [weak self] in self?.capsule.caption($0, final: false) }
         dictation.onText = { [weak self] text in
             self?.notice = nil
             self?.history.dictated(text, show: true)
@@ -320,6 +369,7 @@ import ServiceManagement
             self?.notice = message
             self?.render()
         }
+        dictation.onKept = { [weak self] in self?.capsule.caption($0, final: true, accent: true) }
         dictation.conversing = { [weak self] in self?.conversation != nil }
         dictation.onTalk = { [weak self] event, tap in
             guard let self, let conversation = self.conversation else { return }
@@ -346,6 +396,7 @@ import ServiceManagement
         if dictation.enabled { dictation.listen() }
         render()
     }
+    @objc func toggleLive() { UserDefaults.standard.set(!dictation.writesLive(), forKey: "liveDictation"); render() }
     var opensAtLogin: Bool {
         if #available(macOS 13.0, *) { return SMAppService.mainApp.status == .enabled }
         return false
@@ -511,6 +562,10 @@ import ServiceManagement
             let changed = state.update(server: online, ears: s?["pronto"] as? Bool == true, pid: q?["claude"] as? Int,
                                        handover: handover)
             if changed { resetPage() }
+            claude = Session(online ? q : nil)
+            if changed && handover && !claude.name.isEmpty {
+                capsule.caption("Voce in «\(Session.short(claude.name, 30))»", final: true, accent: true)
+            }
             if online {
                 if waitingForLaunch || notice == Self.useSession { notice = nil; waitingForLaunch = false }
                 launchAfter = .distantPast
@@ -629,11 +684,11 @@ import ServiceManagement
         if !state.pageReady { return "Caricamento di Voce…" }
         if !state.wantsMic { return "Microfono spento" }
         if state.blocked { return "In pausa: call in corso" }
-        if stale { return "Claude occupato" }
+        if stale && !claude.silent { return "Claude occupato" }
         switch activity {
         case "input": return "Ti ascolto"
         case "output": return "Claude parla"
-        case "ready": return talk.on ? "Tieni ⌃ per parlare" : "In ascolto"
+        case "ready": return claude.caption ?? (talk.on ? "Tieni ⌃ per parlare" : "In ascolto")
         case "deaf": return "Non ti sento"
         case "switch": return "Cambio audio…"
         default: return "Avvio microfono…"
@@ -659,11 +714,15 @@ import ServiceManagement
         item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         item.button?.toolTip = label
         infoItem.title = label
+        sessionItem.isHidden = !state.reachable || claude.name.isEmpty
+        sessionItem.title = "Sessione: " + Session.short(claude.name, 34)
         micItem.title = conversing ? "Spegni Voce" : "Accendi Voce"
         talkItem.state = talk.on ? .on : .off
         talkItem.isEnabled = conversation != nil
         handsItem.state = handsOn ? .on : .off
         dictationItem.state = dictation.enabled ? .on : .off
+        liveItem.state = dictation.writesLive() ? .on : .off
+        liveItem.isEnabled = dictation.enabled
         loginItem.state = opensAtLogin ? .on : .off
         for (code, row) in languageItems {
             row.state = code == language ? .on : .off

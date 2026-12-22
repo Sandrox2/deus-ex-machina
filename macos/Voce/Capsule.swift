@@ -235,8 +235,9 @@ final class Capsule: NSPanel {
         let active = activity != "off"
         let waiting = activity == "ready"
         let tint = dictating ? Self.dictation :
-            speaking || label == "Claude occupato" ? NSColor.systemPurple.blended(withFraction: 0.38, of: .white)! :
+            speaking || label == "Claude occupato" || label == "Claude lavora" ? NSColor.systemPurple.blended(withFraction: 0.38, of: .white)! :
             activity == "switch" ? NSColor(srgbRed: 1, green: 0.53, blue: 0.23, alpha: 0.45) :
+            label == "Claude non ascolta" ? .lightGray :
             activity == "deaf" ? NSColor(srgbRed: 1, green: 0.36, blue: 0.33, alpha: 1) :
             active ? NSColor(srgbRed: 1, green: 0.53, blue: 0.23, alpha: 1) : .lightGray
         let title: String

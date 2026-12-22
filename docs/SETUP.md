@@ -49,6 +49,8 @@ claude mcp add voce -s user -- "$(command -v uv)" run --script "$PWD/src/voice/v
 claude mcp add mani -s user -- "$PWD/src/hands/cua-mani" mcp
 ```
 
+Listening in the background needs Claude Code 2.1.304 or later. With an older version voice works as before, but the session looks busy while it waits.
+
 ## 4. Verify the installation
 
 Start Claude Code again and check both servers in `/mcp`. Once Mani is running, use another terminal in the checkout to list the available tools.

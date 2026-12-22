@@ -3,7 +3,8 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-import os
+import tempfile
+import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver"
@@ -16,12 +17,29 @@ def check(command, required):
         {"method": "notifications/initialized"},
         {"id": 2, "method": "tools/list", "params": {}},
     ]
-    data = "".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests)
-    result = subprocess.run(command, input=data, text=True, capture_output=True, timeout=60)
-    if result.returncode:
-        sys.exit(result.stderr[-500:] or "MCP failed")
-    replies = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
-    tools = {t["name"] for r in replies if r.get("id") == 2 for t in r.get("result", {}).get("tools", [])}
+    tools = set()
+    with tempfile.TemporaryFile("w+") as errors, subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True) as server:
+        limit = threading.Timer(60, server.kill)
+        limit.start()
+        try:
+            # The input stays open until the answer, as a client keeps it: closed at once, a server may leave without answering.
+            server.stdin.write("".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests))
+            server.stdin.flush()
+            for line in server.stdout:
+                reply = json.loads(line) if line.strip() else {}
+                if reply.get("id") == 2:
+                    tools = {t["name"] for t in reply.get("result", {}).get("tools", [])}
+                    break
+            server.stdin.close()
+            server.wait()
+        except BrokenPipeError:
+            server.wait()
+        finally:
+            limit.cancel()
+        if server.returncode and not tools:
+            errors.seek(0)
+            sys.exit(errors.read()[-500:] or "MCP failed")
     if required - tools:
         sys.exit("Missing tools: " + ", ".join(sorted(required - tools)))
     print("OK:", len(tools), "tools including", ", ".join(sorted(required)))

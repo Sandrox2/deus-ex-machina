@@ -5,5 +5,5 @@ Usa l'app in **sola lettura** (scrivere su Notion resta con l'ok dell'utente). �
 2. **Cercare e aprire:** `run_steps` con `hotkey cmd+k`, poi `type_text` con il titolo (i titoli sono spesso in inglese), attesa di circa 1 s per i risultati, poi `press_key return`: apre il primo risultato. Circa 2-3 s in tutto. Verifica dal titolo della finestra («Progetti | Mostra tutto | …»).
 3. **Indietro / avanti:** `cmd+[` e `cmd+]`.
 4. **Leggere una pagina o un database:** `get_window_state` senza immagine: il contenuto della pagina sta in un `AXTextArea` grande; le righe di un database si vedono meglio nello screenshot. Per dati da riportare o analizzare preferisci l'MCP Notion se disponibile.
-5. **Clic su un elemento che non si apre con AX:** clic a coordinate `x,y` (con `delivery_mode="foreground"`): pixel dello screenshot appena restituito, come dice la regola sulle coordinate qui sopra.
+5. **Clic su un elemento che non si apre con AX:** clic a coordinate `x,y` (con `delivery_mode="foreground"`), in pixel dello screenshot appena restituito per quella finestra.
 6. «Apri su Notion X» è diretto per un titolo configurato e univoco. Se la richiesta arriva a Claude verifica prima la pagina attiva.

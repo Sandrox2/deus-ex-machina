@@ -112,9 +112,15 @@ final class Recorder {
         lock.lock(); defer { lock.unlock() }
         return samples
     }
+
+    // What was heard from that sample on, while it is still recording.
+    func samples(from start: Int) -> [Float] {
+        lock.lock(); defer { lock.unlock() }
+        return start < samples.count ? Array(samples[start...]) : []
+    }
 }
 
-// Text goes where the cursor is through the clipboard and Command-V: immediate at any length and accepted
+// Text that cannot be typed (Live.swift) goes where the cursor is through the clipboard and Command-V: accepted
 // everywhere. What was on the clipboard comes back once the front app has had time to paste.
 enum Paste {
     static let restoreAfter: TimeInterval = 1.5   // browsers and Electron apps read the clipboard late
@@ -156,8 +162,9 @@ enum Paste {
     }
 }
 
-// Hold the key, speak, release: the words are written where the cursor is. Transcription is local (Parakeet,
-// the /detta address of the ears) and the text is neither logged nor sent to a Claude session.
+// Hold the key and speak: the words are written where the cursor is while they are being said, and settled at the
+// release. Transcription is local (Parakeet, the /detta address of the ears) and the text is neither logged nor sent
+// to a Claude session.
 @MainActor final class Dictation {
     static let trustNotice = "Dettatura: consenti Voce in Impostazioni › Privacy e sicurezza › Accessibilità"
     var allowed: () -> Bool = { true }
@@ -165,7 +172,14 @@ enum Paste {
     static let longest: TimeInterval = 280        // the speech service takes five minutes at most
     private var started = Date.distantPast
     var onText: ((String) -> Void)?
+    var onWords: ((String) -> Void)?              // what is being said, where it cannot be written until the release
+    // Off: the text is pasted at the release, all together.
+    var writesLive: () -> Bool = { true }
+    private var live: Live?
+    private var closing: Task<Void, Never>?       // the previous dictation, until its text is settled
+    private var settling: [Live] = []
     var onNotice: ((String) -> Void)?
+    var onKept: ((String) -> Void)?               // the end of the text is only in the list: said for a moment
     var onDoubleEscape: (() -> Void)?
     // While a conversation is on the same key is push to talk. It works even with dictation switched off.
     var conversing: () -> Bool = { false }
@@ -238,13 +252,21 @@ enum Paste {
     // A dictation already open is finished as a dictation, even if a conversation starts meanwhile.
     private var talks: Bool { conversing() && !recording }
 
-    private func other(escape: Bool = false) {
-        guard talks else { handle(hold?.other(escape: escape)); return }
+    private func other(escape: Bool = false, act: Live.Act = .click) {
+        settling.forEach { $0.leave() }
+        guard talks else {
+            switch hold?.other(escape: escape) {
+            case .cancel: cancel(erase: escape)
+            default: live?.moved(act)     // left open with two taps: the user goes on typing and clicking
+            }
+            return
+        }
         if let event = talk.other(escape: escape) { onTalk?(event, false) }
     }
 
     private func key(_ code: UInt16) {
-        other(escape: code == UInt16(kVK_Escape))
+        let blank = [kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab].contains(Int(code))
+        other(escape: code == UInt16(kVK_Escape), act: blank ? .blank : .letter)
         if code == UInt16(kVK_Escape), escape.press(at: ProcessInfo.processInfo.systemUptime) { onDoubleEscape?() }
     }
 
@@ -276,6 +298,11 @@ enum Paste {
         recording = true
         started = Date()
         onState?("recording", 0)
+        if writesLive() {
+            Place.wake()
+            live = Live(network: network, after: closing, audio: { [recorder] in recorder.samples(from: $0) },
+                        words: { [weak self] in self?.onWords?($0) })
+        }
         let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.recording else { return }
@@ -295,12 +322,15 @@ enum Paste {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.soundAfter, execute: work)
     }
 
-    func cancel() {
+    // What is already written stays, unless Escape says to take it back.
+    func cancel(erase: Bool = false) {
         cue?.cancel()
         meter?.invalidate()
         guard recording else { return }
         recording = false
         _ = recorder.stop()
+        live?.drop(erase: erase)
+        live = nil
         onState?("off", 0)
     }
 
@@ -309,27 +339,35 @@ enum Paste {
         meter?.invalidate()
         guard recording else { return }
         recording = false
-        let samples = recorder.stop()
-        guard samples.count >= 4800 else { onState?("off", 0); return }
+        let samples = recorder.stop(), live = self.live ?? Live(network: network)
+        self.live = nil
+        guard samples.count >= 4800 else { live.drop(erase: true); onState?("off", 0); return }
         onState?("transcribing", 0)
-        Task { @MainActor in
-            defer { onState?("off", 0) }
-            var request = URLRequest(url: URL(string: "http://127.0.0.1:8771/detta")!)
-            request.httpMethod = "POST"
-            request.setValue("http://127.0.0.1:18770", forHTTPHeaderField: "Origin")
-            request.httpBody = samples.withUnsafeBytes { Data($0) }
-            guard let (body, response) = try? await network.data(for: request),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  let value = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+        let released = Date(), previous = closing, typing = writesLive()
+        if typing { settling.append(live) }
+        closing = Task { @MainActor in
+            await previous?.value
+            defer {
+                settling.removeAll { $0 === live }
+                if !recording { onState?("off", 0) }
+            }
+            guard var text = await live.finish(samples) else {
+                if !live.shown.isEmpty { onText?(live.shown) }      // what is in the field stays, and in the list too
                 onNotice?("Dettatura: Parakeet non risponde")
                 return
             }
-            guard var text = value["testo"] as? String, !text.isEmpty else { return }
             // The next sentence starts after a space, as when typing.
             if let last = text.last, last.isPunctuation { text += " " }
-            let pasted = Paste.insert(text)
+            let outcome: Live.Outcome = typing ? await live.settle(text) : text.isEmpty || Paste.insert(text) ? .written : .clipboard
+            Trace.write(String(format: "dictation %.1f s settled in %.2f s ", Double(samples.count) / 16000,
+                               Date().timeIntervalSince(released)) + live.summary)
+            guard !text.isEmpty else { return }
             onText?(text)
-            if !pasted { onNotice?(AXIsProcessTrusted() ? "Campo protetto: il testo è negli appunti" : Self.trustNotice) }
+            switch outcome {
+            case .written: break
+            case .clipboard: onNotice?(AXIsProcessTrusted() ? "Campo protetto: il testo è negli appunti" : Self.trustNotice)
+            case .history: onKept?("Testo completo nel menu, in Appunti")
+            }
         }
     }
 }

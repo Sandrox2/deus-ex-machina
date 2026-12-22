@@ -18,7 +18,9 @@ Open **Voce.app** to launch Claude Code in a Terminal tab and start native audio
 
 <img src="docs/capsule.png" alt="Voce waiting, listening with a live caption, speaking, paused during a call and switched off" width="420">
 
-The switch in the capsule turns voice on and off: off means no listening and no speech. Mani, with its eyes (`guarda`, the scene and a picture of the screen), keeps working for any Claude session, with or without voice, and has its own emergency stop in the menu. **Control + Option + Space** flips it from any app. The capsule shows your live microphone level and what it understood as you speak, turns purple when Claude speaks, and pauses by itself while another app is using the microphone for a call. Click the speech bubble for the conversation. The macOS app and Safari share the same local voice service.
+The switch in the capsule turns voice on and off: off means no listening and no speech. Mani, with its eyes (`guarda`, the scene and a picture of the screen), keeps working for any Claude session, with or without voice, and has its own emergency stop in the menu. **Control + Option + Space** flips it from any app. The capsule shows your live microphone level and what it understood as you speak, turns purple when Claude works or speaks, and pauses by itself while another app is using the microphone for a call. Click the speech bubble for the conversation. The macOS app and Safari share the same local voice service.
+
+Between a phrase and the next the Claude session is idle, not stuck waiting: you can type in it, and speaking wakes it up. With several windows open, the menu passes the voice from one to another. Say *“guarda lo schermo”* (“look at the screen”) and Claude sees it at once, or *“seguimi”* (“follow me”) and it watches what you do step by step. With no conversation open, hold Control and dictate: the words are written in any app while you speak.
 
 [Build Voce.app](docs/MAC.md) · [See the latest changes](CHANGELOG.md)
 

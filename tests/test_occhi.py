@@ -62,16 +62,21 @@ class Eyes(unittest.TestCase):
 
     def test_phrase_carries_scene(self):
         log = Mock()
-        ns = functions("voice/voce_mcp.py", {"prendi_frasi", "scena_della_frase", "guarda_per_la_frase", "fatte_sul_mac"},
+        ns = functions("voice/voce_mcp.py", {"prendi_frasi", "ricevi", "svuota", "scena_della_frase", "guarda_per_la_frase",
+                                             "fatte_sul_mac"},
                        asyncio=asyncio, queue=queue, time=time, threading=threading, registra=log,
-                       richieste=queue.Queue(), ultima_scena=None, fatte=collections.deque(maxlen=5),
+                       richieste=queue.Queue(), ultima_scena=None, fatte=collections.deque(maxlen=5), suonato=False,
+                       seguito=SimpleNamespace(acceso=False),
                        occhi=SimpleNamespace(scena=lambda: {"app": "Note"}, descrivi=lambda s: "davanti Note",
-                                             chiesto=occhi.chiesto, elenca=occhi.elenca,
+                                             chiesto=occhi.chiesto, elenca=occhi.elenca, foto=lambda: b"jpeg",
+                                             vuole_vedere=occhi.vuole_vedere, vuole_guida=occhi.vuole_guida,
                                              a_schermo=lambda nome: [dict(VIDEO, punti=90, visibile=True)]))
         ns["richieste"].put("chiudi questa")
         ns["guarda_per_la_frase"]()
-        text = asyncio.run(ns["prendi_frasi"](0))
-        self.assertEqual(text, "chiudi questa\n[Scena mentre parlava: davanti Note]")
+        def take():
+            return asyncio.run(ns["prendi_frasi"](0))
+        self.assertEqual(take(), ["chiudi questa\n[Scena mentre parlava: davanti Note]"])
+        self.assertIsNone(take())
         logged = " ".join(str(c) for c in log.call_args_list)
         self.assertNotIn("davanti Note", logged)              # the scene stays out of the log on disk
 
@@ -79,25 +84,64 @@ class Eyes(unittest.TestCase):
         ns["richieste"].put("apri Safari")
         ns["guarda_per_la_frase"]()
         start = time.monotonic()
-        self.assertEqual(asyncio.run(ns["prendi_frasi"](0)), "apri Safari")
+        self.assertEqual(take(), ["apri Safari"])
         self.assertLess(time.monotonic() - start, 1.5)
 
         ns["occhi"].scena = lambda: {}                        # what the router did alone reaches Claude once
         ns["fatte"].append((time.monotonic(), "Apri Safari", "safari"))
         ns["fatte"].append((time.monotonic() - 300, "Scorri", "scroll"))
         ns["richieste"].put("fai il login")
-        self.assertEqual(asyncio.run(ns["prendi_frasi"](0)), "fai il login\n[Eseguite sul Mac senza passare da te, "
-                         "prima di questa frase: «Apri Safari» (safari)]")
+        self.assertEqual(take(), ["fai il login\n[Eseguite sul Mac senza passare da te, "
+                                  "prima di questa frase: «Apri Safari» (safari)]"])
         ns["richieste"].put("grazie")
-        self.assertEqual(asyncio.run(ns["prendi_frasi"](0)), "grazie")
+        self.assertEqual(take(), ["grazie"])
 
         ns["occhi"].scena = lambda: {"app": "Safari"}         # a named thing already on screen comes with the phrase
         ns["occhi"].descrivi = lambda s: "davanti Safari"
         ns["richieste"].put("Apri GPT Live 1.2")
         ns["guarda_per_la_frase"]("Apri GPT Live 1.2")
-        self.assertEqual(asyncio.run(ns["prendi_frasi"](0)), "Apri GPT Live 1.2\n[Scena mentre parlava: davanti Safari; "
-                         "a schermo per «GPT Live 1.2»: 1) link «GPT-Live 1.2 is here»]")
+        self.assertEqual(take(), ["Apri GPT Live 1.2\n[Scena mentre parlava: davanti Safari; "
+                                  "a schermo per «GPT Live 1.2»: 1) link «GPT-Live 1.2 is here»]"])
         self.assertNotIn("is here", " ".join(str(c) for c in log.call_args_list))   # what is on screen stays off disk
+
+        ns["richieste"].put("Guarda lo schermo")              # asked to look: the picture comes with the phrase
+        ns["guarda_per_la_frase"]("Guarda lo schermo")
+        text, picture = take()
+        self.assertEqual(picture, b"jpeg")
+        self.assertIn("[Qui sotto lo schermo com'era mentre parlava.]", text)
+        ns["occhi"].foto = lambda: None
+        ns["richieste"].put("Guarda lo schermo")
+        ns["guarda_per_la_frase"]("Guarda lo schermo")
+        self.assertIn("Immagine dello schermo non riuscita", take()[0])
+
+    def test_asked_to_look_or_to_follow(self):
+        def check(asked, yes, no):
+            for phrase in yes:
+                self.assertTrue(asked(phrase), phrase)
+            for phrase in no:
+                self.assertFalse(asked(phrase), phrase)
+        check(occhi.vuole_vedere,
+              ("guarda il mac", "Guarda lo schermo.", "guarda", "Guarda un attimo", "ok guarda qui", "cosa vedi?", "lo vedi?",
+               "Dai un'occhiata a questa pagina", "Che cosa c'è sullo schermo?", "leggi questa mail", "guarda cosa c'è scritto",
+               "vedi se questo è giusto", "riesci a vedere lo schermo?", "guarda cosa sto facendo", "cosa c'è in questa pagina?",
+               "Look at my screen", "what do you see", "Seguimi, ti faccio vedere", "guarda cosa faccio"),
+              ("Guarda, secondo me dobbiamo cambiare strada", "guarda la posta", "apri Safari", "vedi tu", "ci vediamo domani",
+               "guarda il calendario di domani", "chiudi la finestra", "aggiorna la pagina", "guarda cosa ho domani",
+               "cosa c'è nel calendario?", "guarda cosa c'è in agenda", "devo vedere Marco questa sera", "se lo vedi domani diglielo",
+               "vedi di mandare questa mail domani", "cerca di vedere se c'è posto questa sera", "vedi che poi se ne accorgono"))
+        check(occhi.vuole_guida,
+              ("seguimi", "Seguimi nel fare questa cosa", "seguimi su questa pagina", "segui passo passo quello che sto facendo",
+               "mi segui mentre compilo?", "segui quello che faccio", "follow me", "guarda come faccio"),
+              ("seguimi su LinkedIn", "guarda qui", "di seguito", "chi segue il progetto?", "hai capito, mi segui?",
+               "segui quello che c'è scritto nel file", "segui cosa dice la mail", "mi segui nel ragionamento?", "follow me on X"))
+        check(occhi.basta_guida,
+              ("basta così, quanti passi hai visto?", "ok basta", "Basta, grazie.", "ho finito", "Ho finito, grazie",
+               "smetti di seguirmi", "puoi smettere di guardare", "fermati", "stop, torna indietro", "non seguirmi più",
+               "grazie, basta così", "perfetto, per me basta così", "direi che basta così.", "abbiamo finito per oggi", "smetti pure"),
+              ("ci basta questo file", "quando ha finito di caricare dimmelo", "e poi apro la mail", "basta cliccare su salva?",
+               "no, basta premere invio", "basta così?", "ho finito di compilare il primo campo, e adesso?", "quando ho finito ti chiamo",
+               "ecco, basta andare nelle impostazioni, poi?", "smetti di parlare", "abbiamo finito il budget?",
+               "non basta così, manca un campo", "non ho finito", "grazie, e adesso?"))
 
     def test_asked_name(self):
         for phrase, name in (("Apri GPT Live 1.2", "GPT Live 1.2"), ("Ok, apri il video di GPT Live 1.2, per favore", "GPT Live 1.2"),

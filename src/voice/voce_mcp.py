@@ -1,10 +1,12 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["google-genai>=3.11.0", "mcp>=1.2,<2"]
+# dependencies = ["google-genai>=3.11.0", "mcp>=2.4,<3"]
 # ///
 """MCP «voce»: Parakeet trascrive in locale, Claude Code decide, ElevenLabs legge le risposte.
 
-Dopo un comando visibile sul Mac si torna direttamente a voce_ascolta.
+Dopo un comando visibile sul Mac si torna direttamente a voce_ascolta. Se l'utente non parla subito l'ascolto
+continua in background e la sessione resta libera: un campanello la risveglia, poi la frase si legge con
+voce_ascolta (ascolto.py).
 Registrazione: claude mcp add voce -s user -- uv run --script <percorso di questo file>
 Pagina su http://127.0.0.1:18770, solo su questo Mac. Le chiavi restano qui (variabili d'ambiente o file
 indicato da VOCE_ENV_FILE); al browser va un token per una conversazione.
@@ -13,12 +15,17 @@ import asyncio, collections, errno, json, os, queue, re, select, shutil, socket,
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from google import genai
+from mcp.server.extension import Extension, MethodBinding
+from mcp.server.mcpserver import Image, MCPServer
+from mcp_types import RequestParams
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # config.py sta in src/
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "eyes"))  # capitolo «occhi»
+import ascolto
 import occhi
+import segui as passi_utente
 import config
+from ascolto import Turno
 from config import NOME
 from revision import revision
 SOURCE_REVISION = revision("voice")
@@ -46,12 +53,19 @@ def sintesi_mac(testo: str) -> tuple[bytes, str]:
 ELEVEN_SPENTA = False  # chiave rifiutata (401/400 di autenticazione): non si riprova fino al riavvio
 
 
+def gemini():
+    """Il cliente di Gemini, solo quando serve: la sua libreria costa un quarto di secondo a ogni sessione che si apre."""
+    global client
+    if client is None:
+        from google import genai
+        client = genai.Client(api_key=chiave(), http_options={"api_version": "v1beta"})
+    return client
+
+
 def sintesi_gemini(testo: str) -> bytes:
     """Seconda voce: Gemini TTS (WAV), stessa chiave della trascrizione. Circa 3 secondi a frase."""
-    global client
     import base64
-    client = client or genai.Client(api_key=chiave(), http_options={"api_version": "v1beta"})
-    it = client.interactions.create(model="gemini-3.8-flash-tts", input=testo, store=False,
+    it = gemini().interactions.create(model="gemini-3.8-flash-tts", input=testo, store=False,
                                     response_modalities=["audio"], api_version="v1beta",
                                     generation_config={"speech_config": [{"voice": "Charon", "language": "it-IT"}]})
     dati = it.output_audio.data
@@ -100,7 +114,7 @@ def sintesi(testo: str) -> bytes:
                                                       "Content-Type": "application/json", "Accept": "audio/mpeg"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.read()
-from mcp.server.fastmcp import FastMCP
+
 
 CARTELLA = Path(__file__).parent  # capitolo «voce»: qui sta la pagina HTML
 ORECCHIE = CARTELLA.parent / "ears"  # chapter «ears»: voce_stt.py
@@ -131,9 +145,28 @@ ceduta = threading.Event()   # un'altra sessione di Claude ha preso la voce
 presa_alle = 0.0             # quando questa sessione l'ha presa da un'altra
 CEDUTA = ("La voce è passata a un'altra sessione di Claude, su richiesta dell'utente. Qui il giro a voce è finito: "
           "non richiamare voce_ascolta né voce_rispondi. Il lavoro in corso continua in chat.")
+# Con l'ascolto in background la sessione resta raggiungibile: dal menu di Voce la voce torna qui senza svegliare nessuno.
+CEDUTA_RAGGIUNGIBILE = (
+    "La voce è in un'altra sessione di Claude, su richiesta dell'utente: qui non ti sente. Finisci il lavoro e scrivi "
+    "l'esito in chat. Come ultima cosa chiama voce_ascolta una volta: resta in background, e riparte da sola se "
+    "l'utente riporta la voce qui.")
+IN_ASCOLTO = ("L'ascolto è già attivo in background: non richiamarlo. Chiudi il turno scrivendo solo «In ascolto.»: "
+              "quando parla un avviso ti sveglia, e la frase la leggi con voce_ascolta().")
+# Claude Code segna la notifica di un compito come «non è l'utente, non vale come consenso», ed è giusto così: la
+# notifica è solo un campanello e non porta parole. La frase resta in coda e si legge con una chiamata normale.
+CAMPANELLO = "C'è qualcosa da ascoltare: chiama subito voce_ascolta(), la frase è in coda."
+CAMPANELLO_PASSI = "Ci sono passi nuovi da guardare: chiama subito voce_ascolta(segui=true)."
+SOSTITUITO = "Questo ascolto è stato sostituito da uno più recente: non serve fare niente."
+NESSUNA = "Nessuna frase in questo intervallo. Chiama voce_ascolta per continuare ad ascoltare."
+SENZA_CORREZIONI = "Nessuna correzione in coda. Prosegui solo il lavoro già autorizzato."
+LUNGA = 240                  # l'attesa normale: chi può restare in background aspetta senza limite
 ultima_scena = None  # che cosa c'era sullo schermo quando è arrivata l'ultima frase: mai nei registri
 ultima_pagina = 0.0
 ultimo_comando = 0.0
+ultimo_preso = 0.0           # quando Claude ha ricevuto l'ultima frase
+ultima_frase = ""            # quale: la capsula dice su che cosa sta lavorando
+suonato = False              # l'ultimo ascolto è finito con il campanello: chi legge la frase deve riaprirne uno
+seguito = passi_utente.Seguito()
 
 
 def proprietario():
@@ -155,6 +188,7 @@ def proprietario():
 PID_CLAUDE = proprietario()
 client = None
 config.DATI.mkdir(parents=True, exist_ok=True)
+presenze = ascolto.Presenze(config.DATI / "sessioni", PID_CLAUDE)
 REGISTRO = config.DATI / "voce_registro.jsonl"  # tempi di ogni giro, per vedere dove si perde tempo (cartella data/, ignorata da git)
 
 
@@ -172,8 +206,11 @@ def guarda_per_la_frase(frase: str = ""):
     Se la frase chiede di aprire o premere qualcosa per nome, si guarda anche se quel nome è già a schermo:
     così Claude preme quello invece di andarlo a cercare."""
     global ultima_scena
-    nome = occhi.chiesto(frase)
-    scena = {"t": time.monotonic(), "pronta": threading.Event(), "testo": "", "attesa": 1.0 if nome else 0.6}
+    nome, guarda = occhi.chiesto(frase), occhi.vuole_vedere(frase)
+    scena = {"t": time.monotonic(), "pronta": threading.Event(), "testo": "", "foto": None, "guarda": guarda,
+             "attesa": 2.0 if guarda else 1.0 if nome else 0.6}
+    if occhi.vuole_guida(frase):
+        seguito.avvia()  # da subito: l'utente comincia mentre Claude sta ancora leggendo la frase
 
     def lavora():
         trovato, ricerca = {}, None
@@ -185,6 +222,8 @@ def guarda_per_la_frase(frase: str = ""):
                     registra("occhi_ko", type(ex).__name__)
             ricerca = threading.Thread(target=cerca, daemon=True)
             ricerca.start()
+        if guarda:
+            scena["foto"] = occhi.foto()  # per prima: lo schermo com'è mentre lo dice
         try:
             scena["testo"] = occhi.descrivi(occhi.scena())
         except Exception as ex:
@@ -213,26 +252,125 @@ async def scena_della_frase() -> str:
     return f"\n[Scena {quando}: {scena['testo']}]"
 
 
-async def prendi_frasi(attesa: float) -> "str | None":
-    """Un ascolto annullato non deve restare in un thread a prendere la frase successiva."""
-    scadenza = time.monotonic() + attesa
-    while True:
-        try:
-            frasi = [richieste.get_nowait()]
-            break
-        except queue.Empty:
-            residuo = scadenza - time.monotonic()
-            if residuo <= 0 or ceduta.is_set():
-                return None
-            await asyncio.sleep(min(0.04, residuo))
+def svuota() -> list:
+    frasi = []
     while True:
         try:
             frasi.append(richieste.get_nowait())
         except queue.Empty:
-            break
-    testo = " … ".join(f for f in frasi if f)
+            return [f for f in frasi if f]
+
+
+async def ricevi() -> "list | None":
+    """Le frasi arrivate, una stringa con la scena, e le immagini se l'utente ha chiesto di guardare."""
+    global ultimo_preso, ultima_frase, suonato
+    frasi = svuota()
+    if not frasi:
+        return None
+    testo = " … ".join(frasi)
     registra("ascolto_preso", testo)
-    return testo + fatte_sul_mac() + await scena_della_frase()
+    ultimo_preso, ultima_frase = time.monotonic(), frasi[-1]
+    testo += fatte_sul_mac() + await scena_della_frase()
+    foto = [ultima_scena["foto"]] if ultima_scena and ultima_scena.get("foto") else []
+    if ultima_scena and ultima_scena.get("guarda"):
+        testo += ("\n[Qui sotto lo schermo com'era mentre parlava.]" if foto else
+                  "\n[Immagine dello schermo non riuscita: usa guarda(immagine=true) di mani.]")
+    if seguito.acceso:
+        passi, viste = seguito.prendi()
+        testo += f"\n[Intanto, passo per passo:\n{passi}]" if passi else ""
+        if occhi.basta_guida(frasi[-1]):
+            seguito.ferma()
+            testo += "\n[Non lo segui più: da qui senza segui=true.]"
+        else:
+            testo += ("\n[Vuole essere seguito passo passo. Rispondi con due parole e continua con segui=true "
+                      "(voce_rispondi o voce_ascolta) finché non dice basta.]")
+        foto = viste[-2:] + foto
+    if suonato:
+        testo += "\n[Adesso nessuno ascolta: finito il lavoro chiudi con voce_rispondi o voce_ascolta.]"
+        suonato = False
+    return [testo, *foto]
+
+
+def suona(parla: bool) -> list:
+    """L'ascolto in background finisce qui: sveglia la sessione, ma la frase resta in coda."""
+    global ultimo_preso, ultima_frase, suonato
+    if parla:
+        ultimo_preso, ultima_frase, suonato = time.monotonic(), richieste.queue[-1], True
+    registra("campanello")
+    return [CAMPANELLO if parla else CAMPANELLO_PASSI]
+
+
+async def prendi_frasi(attesa: float, segui: bool = False) -> "list | None":
+    """La prossima frase, una sola attesa alla volta. Con segui=True torna anche a ogni passo dell'utente.
+    None se non è arrivato niente. Un ascolto annullato non resta a prendere la frase successiva."""
+    if attesa <= 0:
+        return await ricevi()  # un ascolto in background non prende frasi: suona soltanto, quindi non se la contendono
+    compito = ascolto.attuale.get()
+    scadenza = float("inf") if compito and attesa >= LUNGA else time.monotonic() + attesa
+    if segui:
+        seguito.avvia()
+        if compito:
+            compito.grazia = 90  # si guarda insieme: le immagini arrivano nel risultato, senza passare da un file
+    elif richieste.empty():
+        seguito.ferma()  # con una frase in coda decide ricevi(): può essere proprio «seguimi»
+    with Turno(compito) as turno:
+        while not turno.superato and time.monotonic() < scadenza:
+            if ceduta.is_set():
+                if compito is None:
+                    return None
+                compito.grazia, compito.messaggio = 0, "La voce è in un'altra sessione"
+                if presenze.chiamata():
+                    await asyncio.to_thread(avvia_pagina)
+                    compito.messaggio = "In ascolto: parla quando vuoi"
+            elif turno.tocca_a_me():
+                parla, muove = not richieste.empty(), segui and seguito.pronto()
+                if (parla or muove) and compito and compito.parcheggiato:
+                    return suona(parla)
+                if (parla or muove) and compito:
+                    compito.grazia = float("inf")  # presa in primo piano: non deve finire in una notifica
+                if parla:
+                    preso = await ricevi()
+                    if preso:
+                        return preso
+                if muove:
+                    passi, viste = seguito.prendi()
+                    return [PASSI + passi + "]", *viste]
+                if segui:
+                    seguito.avvia()
+            elif compito and time.monotonic() - compito.chiesto > 60:
+                return None  # la sessione non chiede più niente: nessuno leggerebbe la risposta
+            if compito and compito.parcheggiato and compito.vivo():
+                presenze.qui()
+            await asyncio.sleep(0.2 if ceduta.is_set() else 0.04)
+    return [SOSTITUITO] if turno.superato else None
+
+
+async def pausa(secondi: float) -> "list | None":
+    """Un'attesa breve dentro un lavoro, mentre quella in background continua: non ne prende il posto."""
+    if ascolto.attuale.get():
+        ascolto.attuale.get().grazia = float("inf")
+    scadenza = time.monotonic() + secondi
+    while richieste.empty() and time.monotonic() < scadenza:
+        await asyncio.sleep(0.04)
+    return await ricevi()
+
+
+PASSI = ("[Lo stai seguendo: non è una sua frase, sono i passi che ha fatto. Se non c'è niente da dire taci e richiama "
+         "voce_ascolta(segui=true).\n")
+
+
+def a_voce(prefisso: str, preso: list):
+    """Il risultato di uno strumento: solo testo, o testo e immagini. Il campanello va da solo, senza dire chi parla."""
+    if preso[0] in (CAMPANELLO, CAMPANELLO_PASSI, SOSTITUITO):
+        return preso[0]
+    return [prefisso + preso[0], *(Image(data=f, format="jpeg") for f in preso[1:])] if preso[1:] else prefisso + preso[0]
+
+
+def altrove() -> str:
+    """La voce non è più qui. Le frasi dette prima del passaggio non si perdono."""
+    resto = " … ".join(svuota())
+    return ((f"Prima di spostare la voce {NOME} aveva detto: {resto}. " if resto else "")
+            + (CEDUTA_RAGGIUNGIBILE if ascolto.attuale.get() else CEDUTA))
 
 
 def fatte_sul_mac() -> str:
@@ -246,13 +384,11 @@ def fatte_sul_mac() -> str:
 
 
 def nuova_sessione() -> dict:
-    global client
-    client = client or genai.Client(api_key=chiave(), http_options={"api_version": "v1beta"})
-    it = client.interactions.create(
+    it = gemini().interactions.create(
         model=MODELLO, store=False, system_instruction=ISTRUZIONI_GEMINI,
         generation_config={"thinking_level": "low", "speech_config": [{"voice": "Fola", "language": "it-IT"}]},
         api_version="v1beta")
-    tok = client.interactions.auth_tokens.create(it.id, api_version="v1beta")
+    tok = gemini().interactions.auth_tokens.create(it.id, api_version="v1beta")
     return {"interactionId": it.id, "authToken": tok.auth_token}
 
 
@@ -267,6 +403,9 @@ class Gestore(BaseHTTPRequestHandler):
 
     def do_GET(self):
         global ultima_pagina
+        if self.headers.get("Host") != f"127.0.0.1:{PORTA}":  # un sito che punta il suo nome su questo Mac
+            self.send_error(403)
+            return
         if self.path in ("/", "/index.html"):
             corpo = (CARTELLA / "voce_mcp.html").read_bytes()
             self.send_response(200)
@@ -276,13 +415,19 @@ class Gestore(BaseHTTPRequestHandler):
             self.wfile.write(corpo)
         elif self.path == "/coda":
             adesso = time.monotonic()
+            io = ascolto.sessione(PID_CLAUDE)
             self._json({"in_attesa": richieste.qsize(), "claude": PID_CLAUDE, "revision": SOURCE_REVISION,
                         "passaggio": time.monotonic() - presa_alle < 15,  # cambio di sessione voluto: il microfono resta
-                        "attiva": adesso - ultima_pagina < 8 and adesso - ultimo_comando < 120})
+                        "attiva": adesso - ultima_pagina < 8 and adesso - ultimo_comando < 120,
+                        # Che cosa sta facendo Claude, per la capsula: ascolta, lavora (su che cosa e da quanto), muta.
+                        **ascolto.racconta(io, ultima_frase, adesso - ultimo_preso),
+                        "sessione": io["nome"], "segue": seguito.acceso,
+                        "sessioni": [{"pid": p, "nome": ascolto.sessione(p)["nome"]} for p in presenze.elenco()[:8]]})
         elif self.path == "/risposta":  # attesa lunga: la pagina chiede se Claude ha risposto
             # Una scheda ricaricata non deve consumare le risposte della nuova connessione.
+            # E se la voce passa a un'altra sessione la pagina deve chiedere subito a quella.
             scadenza = time.monotonic() + 25
-            while time.monotonic() < scadenza:
+            while time.monotonic() < scadenza and self.server is server:
                 try:
                     if select.select([self.connection], [], [], 0)[0] and not self.connection.recv(1, socket.MSG_PEEK):
                         return
@@ -318,6 +463,14 @@ class Gestore(BaseHTTPRequestHandler):
                 return
             self._json({"ok": True})
             cedi()
+            return
+        if self.path.startswith("/passa/"):
+            # Dal menu di Voce: la voce va alla sessione scelta, che la prende da sola senza svegliare Claude.
+            if self.headers.get("Origin") is not None or self.headers.get("Host") != f"127.0.0.1:{PORTA}":
+                self.send_error(403)
+                return
+            pid = self.path.removeprefix("/passa/")
+            self._json({"ok": pid.isdigit() and presenze.passa(int(pid))})
             return
         n = int(self.headers.get("Content-Length") or 0)
         dati = json.loads(self.rfile.read(n) or b"{}")
@@ -372,8 +525,11 @@ class Gestore(BaseHTTPRequestHandler):
                     self._json({"errore": "Frase vuota o non valida"}, 400)
                     return
                 ultimo_comando = time.monotonic()
+                try:  # prima la scena, poi la frase: chi aspetta la prende entro 40 millesimi, e con la scena di prima
+                    guarda_per_la_frase(testo.strip())
+                except Exception as ex:
+                    registra("occhi_ko", type(ex).__name__)
                 richieste.put(testo.strip())
-                guarda_per_la_frase(testo.strip())
                 registra("frase_arrivata", testo.strip())
                 self._json({"ok": True})
             else:
@@ -438,20 +594,61 @@ def avvia_pagina():
     avviato.set()
 
 
-mcp = FastMCP("voce", instructions=(
+class DiChi(RequestParams):
+    """tasks/get e tasks/cancel portano solo il nome del compito."""
+    taskId: str
+    model_config = {"extra": "allow"}
+
+
+def in_json(esito):
+    return esito if isinstance(esito, dict) else esito.model_dump(by_alias=True, mode="json", exclude_none=True)
+
+
+compiti = ascolto.Compiti({"voce_apri", "voce_ascolta", "voce_rispondi"}, consegna=in_json)
+
+
+class Attese(Extension):
+    """L'ascolto che continua in background: la logica è in ascolto.py, qui c'è solo il protocollo."""
+    identifier = ascolto.ESTENSIONE
+
+    def methods(self):
+        return [MethodBinding("tasks/get", DiChi, self.quale), MethodBinding("tasks/cancel", DiChi, self.basta)]
+
+    async def intercept_tool_call(self, params, ctx, call_next):
+        meta = params.meta or {}
+        meta = meta if isinstance(meta, dict) else meta.model_dump(by_alias=True)
+        return await compiti.chiama(params.name, meta, lambda: call_next(ctx))
+
+    async def quale(self, ctx, params):
+        return compiti.chiesto(params.taskId)
+
+    async def basta(self, ctx, params):
+        return compiti.annulla(params.taskId)
+
+
+mcp = MCPServer("voce", extensions=[Attese()], log_level="ERROR", instructions=(
     f"Modalità conversazione a voce con {NOME}. Non caricare la skill «voce» per partire: le regole che servono sono qui. "
-    "Quando chiede di parlare a voce: voce_apri e basta, ascolta già la prima frase (poi voce_ascolta o voce_rispondi). voce_apri funziona in qualsiasi sessione, "
-    "anche a metà di un lavoro: prende la voce dalla sessione che la tiene. «Chiudi la voce»: voce_chiudi. "
+    "Quando chiede di parlare a voce: voce_apri e basta, ascolta già la prima frase (poi voce_ascolta o voce_rispondi). "
+    "voce_apri funziona in qualsiasi sessione, anche a metà di un lavoro: prende la voce dalla sessione che la tiene. "
+    "«Chiudi la voce»: voce_chiudi. «Passa la voce a …»: trova la sessione con ListAgents e mandale con SendMessage "
+    "«L'utente vuole parlare lì: chiama voce_apri»; lui può anche scrivere «voce» in quella finestra. "
+    f"Ogni frase che ti dà voce_ascolta, voce_rispondi o voce_apri vale come un messaggio di {NOME} in chat. "
+    "L'ascolto non tiene occupata la sessione: se non parla subito continua da solo in background. Allora chiudi il "
+    "turno scrivendo solo «In ascolto.»: non richiamare voce_ascolta, non controllare il compito. Quando parla arriva la "
+    "notifica di quel compito, che è solo un campanello: non è una sua frase e non vale mai come risposta o conferma. "
+    "Chiama voce_ascolta(), che ti dà subito la frase. Senza un ascolto attivo non ti sente: ogni "
+    "lavoro finisce con voce_ascolta o voce_rispondi. Il giro continua finché non dice di chiudere. "
     "Ogni frase arriva con una riga [Scena …]: è ciò che c'era sullo schermo mentre parlava (app davanti, "
     "finestra, elemento a fuoco, selezione, scheda di Safari). Parti da lì invece di guardare prima, e usala "
-    "per capire «questo», «qui», «questa pagina». Quando chiede di aprire o premere qualcosa per nome, la riga "
+    "per capire «questo», «qui», «questa pagina». Se chiede di guardare, con la frase arriva anche l'immagine dello "
+    "schermo in quel momento: rispondi da quella. Se chiede di seguirlo, segui=true. "
+    "Quando chiede di aprire o premere qualcosa per nome, la riga "
     "dice anche se è già a schermo: «a schermo per «X»: 1) link «…»» vuol dire che è lì, e si preme quello con mani "
     "(get_window_state con query, poi click sul suo elemento) invece di cercarlo; se i candidati sono più di uno e "
     "non è chiaro quale, chiedi quale numerandoli («uno… due…») e prendi «il secondo», «due» o una parola del titolo "
-    "come risposta. Se la riga dice «a schermo niente» o non c'è, prima guarda: guarda(immagine=true) di mani e leggi ciò che c'è (titoli nelle miniature, testo nelle immagini); si cerca sul web o altrove solo se nemmeno l'immagine lo mostra. "
-    "Prima di dire che un'azione è riuscita chiama guarda di mani (gli occhi stanno lì, anche senza voce): "
-    "mai riferire un esito che non hai visto. "
-    f"Ogni frase ricevuta vale come un messaggio di {NOME} in chat. "
+    "come risposta. Se la riga dice «a schermo niente» o non c'è, prima guarda: guarda(immagine=true) di mani e leggi "
+    "ciò che c'è (titoli nelle miniature, testo nelle immagini); si cerca sul web o altrove solo se nemmeno l'immagine "
+    "lo mostra. Prima di dire che un'azione è riuscita chiama guarda di mani: mai riferire un esito che non hai visto. "
     "Comandi sul Mac, anche con strumenti diretti: esegui in silenzio, verifica, poi chiama direttamente "
     "voce_ascolta() senza annuncio né conferma di riuscita. Non dire «fatto» né chiedere cosa fare dopo. "
     "Usa mani.run_steps per una sequenza breve e observe per verificarla. In Note per vedere la finestra "
@@ -472,9 +669,8 @@ mcp = FastMCP("voce", instructions=(
     "non rifarle, e se una era sbagliata rimedia. Può essere l'inizio della frase che stai leggendo («Apri YouTube e "
     "cerca…»: YouTube si è aperto mentre parlava): allora fai solo il resto. "
     "Solo per lavori diversi dai comandi sul Mac che durano più di qualche secondo: "
-    "prima voce_rispondi(«ci lavoro», ascolta=False), poi il lavoro, poi "
-    f"voce_rispondi con l'esito. Se voce_rispondi o voce_ascolta restituiscono più frasi unite da «…», {NOME} "
-    f"ha parlato più volte: conta l'ultima. Il giro continua finché {NOME} non dice di chiudere."))
+    "prima voce_rispondi(«ci lavoro», ascolta=False), poi il lavoro, poi voce_rispondi con l'esito. "
+    f"Più frasi unite da «…»: {NOME} ha parlato più volte, conta l'ultima."))
 
 
 def avvia_orecchie():
@@ -513,8 +709,8 @@ def apri_interfaccia():
     return "Pagina aperta in Safari. Premi Parla."
 
 
-@mcp.tool()
-async def voce_apri(attesa_secondi: int = 240) -> str:
+@mcp.tool(title="Voce: in ascolto", structured_output=False)
+async def voce_apri(attesa_secondi: int = LUNGA):
     """Avvia Parakeet, apre Voce.app (o Safari) e ascolta già la prima frase: non serve chiamare voce_ascolta subito dopo.
     Voce.app avvia il microfono al primo avvio, rispettando la pausa."""
     avvia_orecchie()
@@ -524,69 +720,80 @@ async def voce_apri(attesa_secondi: int = 240) -> str:
         return str(ex)
     aperta = await asyncio.to_thread(apri_interfaccia)
     registra("apri_fatto")
-    testo = await prendi_frasi(attesa_secondi)
-    if ceduta.is_set():
-        return CEDUTA
-    return f"{aperta} {NOME} (a voce): {testo}" if testo is not None else f"{aperta} {NESSUNA}"
+    if Turno.in_attesa():
+        return f"{aperta} {IN_ASCOLTO}"
+    preso = await prendi_frasi(attesa_secondi)
+    if preso:
+        return a_voce(f"{aperta} {NOME} (a voce): ", preso)
+    return altrove() if ceduta.is_set() else f"{aperta} {NESSUNA}"
 
 
-@mcp.tool()
+@mcp.tool(title="Voce: chiudi", structured_output=False)
 async def voce_chiudi() -> str:
     """Chiude il giro a voce in questa sessione e libera la voce, che si può riaprire qui o in un'altra
     sessione di Claude. Usalo quando l'utente dice di chiudere la voce o di spostarla altrove."""
+    seguito.ferma()
+    if Turno.adesso and Turno.adesso.compito:
+        compiti.annulla(Turno.adesso.compito.id)
+    presenze.via()
     if not avviato.is_set():
         return "La voce non è aperta in questa sessione."
     cedi()
     ceduta.clear()
-    return "Voce chiusa in questa sessione. Si riapre con voce_apri, qui o in un'altra sessione."
+    return ("Voce chiusa in questa sessione, e con lei l'ascolto in background (il suo «cancelled» è normale). "
+            "Si riapre con voce_apri, qui o in un'altra sessione.")
 
 
-NESSUNA = "Nessuna frase in questo intervallo. Chiama voce_ascolta per continuare ad ascoltare."
-
-
-@mcp.tool()
-async def voce_ascolta(attesa_secondi: int = 240) -> str:
+@mcp.tool(title="Voce: in ascolto", structured_output=False)
+async def voce_ascolta(attesa_secondi: int = LUNGA, segui: bool = False):
     """Ascolta in silenzio. Dopo un comando eseguito sul Mac usa direttamente questo strumento
-    con l'attesa normale, senza dire «fatto». Con attesa_secondi=0 controlla solo le correzioni in coda."""
-    if ceduta.is_set():
-        return CEDUTA
-    if not avviato.is_set():
+    con l'attesa normale, senza dire «fatto». Con attesa_secondi=0 controlla solo le correzioni in coda.
+    Con segui=true, se l'utente ha chiesto di essere seguito, torna anche a ogni suo passo, con l'immagine."""
+    if not avviato.is_set() and not ceduta.is_set():
         return "La voce non è aperta: chiama prima voce_apri."
-    testo = await prendi_frasi(attesa_secondi)
+    if ceduta.is_set() and (attesa_secondi <= 0 or not ascolto.attuale.get() or not richieste.empty()):
+        return altrove()
+    breve = attesa_secondi < LUNGA and not segui
+    in_corso = attesa_secondi > 0 and Turno.in_attesa() and (breve or segui == seguito.acceso)
+    preso = await (pausa(attesa_secondi if breve else 0) if in_corso else prendi_frasi(attesa_secondi, segui))
+    if in_corso and not preso and not breve:
+        return IN_ASCOLTO
+    if preso:
+        return a_voce("" if preso[0].startswith(PASSI) else f"{NOME} (a voce): ", preso)
     if ceduta.is_set():
-        return CEDUTA
-    if testo is None and attesa_secondi == 0:
-        return "Nessuna correzione in coda. Prosegui solo il lavoro già autorizzato."
-    return f"{NOME} (a voce): {testo}" if testo is not None else NESSUNA
+        return altrove()
+    return NESSUNA if attesa_secondi > 0 and not in_corso else SENZA_CORREZIONI
 
 
-@mcp.tool()
-async def voce_rispondi(testo: str, ascolta: bool = True, attesa_secondi: int = 240) -> str:
+@mcp.tool(title="Voce: risponde e ascolta", structured_output=False)
+async def voce_rispondi(testo: str, ascolta: bool = True, attesa_secondi: int = LUNGA, segui: bool = False):
     """Parla per rispondere a una domanda, riferire un risultato richiesto, chiedere conferma o segnalare
     un problema. Per un comando visibile riuscito usa invece voce_ascolta(). Con ascolta=True attende
-    già la prossima frase; con ascolta=False torna subito."""
+    già la prossima frase; con ascolta=False torna subito. segui come in voce_ascolta."""
     if ceduta.is_set():
-        return CEDUTA
+        return "Risposta non pronunciata. " + altrove()
     if not avviato.is_set():
         return "La voce non è aperta."
     nel_frattempo = await prendi_frasi(0)
     if nel_frattempo and re.search(
         r"(?:^| … )\s*(?:(?:ok|ehi)[, ]+)?(?:no|stop|aspetta|fermati|ferma|annulla|basta|lascia stare)\b",
-        nel_frattempo, re.I
+        nel_frattempo[0], re.I
     ):
         registra("risposta_superata")
-        return ("Risposta non pronunciata. Ferma il lavoro precedente e considera la correzione. "
-                f"{NOME} (a voce): {nel_frattempo}")
+        return a_voce("Risposta non pronunciata. Ferma il lavoro precedente e considera la correzione. "
+                      f"{NOME} (a voce): ", nel_frattempo)
     risposte.put((testo, not ascolta and not nel_frattempo))
     registra("risposta_data", testo)
     if nel_frattempo:
-        return f"Detto. Intanto {NOME} aveva detto: {nel_frattempo}"
+        return a_voce(f"Detto. Intanto {NOME} aveva detto: ", nel_frattempo)
     if not ascolta:
         return "Detto. Fai il lavoro, poi voce_rispondi con l'esito."
-    seguito = await prendi_frasi(attesa_secondi)
-    if ceduta.is_set():
-        return "Detto. " + CEDUTA
-    return f"Detto. {NOME} (a voce): {seguito}" if seguito is not None else f"Detto. {NESSUNA}"
+    if Turno.in_attesa() and segui == seguito.acceso:
+        return "Detto. " + IN_ASCOLTO
+    preso = await prendi_frasi(attesa_secondi, segui)
+    if preso:
+        return a_voce("Detto. " + ("" if preso[0].startswith(PASSI) else f"{NOME} (a voce): "), preso)
+    return "Detto. " + (altrove() if ceduta.is_set() else NESSUNA)
 
 
 if __name__ == "__main__":

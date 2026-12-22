@@ -1,6 +1,6 @@
 ---
 name: voce
-version: 1.5.0
+version: 1.6.0
 hooks:
   PreToolUse:
     - matcher: "^(Bash|mcp__mani__(bring_to_front|launch_app|click|double_click|right_click|scroll|drag|move_cursor|type_text|set_value|press_key|hotkey|invoke_menu|run_steps))$"
@@ -28,9 +28,9 @@ Le orecchie sono locali: la pagina capisce da sola quando l'utente ha finito (me
 3. `voce_ascolta`: dalla seconda volta in poi aspetta la frase (la prima l'ha già data `voce_apri`).
 4. Ogni frase ricevuta è un messaggio dell'utente in chat: stesse regole del tuo `CLAUDE.md`, stessi strumenti, stesse conferme.
 5. **Comando visibile sul Mac riuscito → `voce_ascolta()` in silenzio.** Quando serve parlare, `voce_rispondi(testo)` dice la risposta e aspetta già la frase dopo.
-6. Se `voce_ascolta` o `voce_rispondi` tornano senza frase («nessuna frase in questo intervallo»), si richiama `voce_ascolta`: L'utente sta pensando, non ha chiuso.
+6. **Se l'utente non parla subito, l'ascolto continua da solo in background** (dopo venti secondi) e la sessione resta libera. Allora il turno si chiude scrivendo solo «In ascolto.»: non richiamare `voce_ascolta`, non controllare il compito, niente riassunti. Quando parla arriva la notifica di quel compito: è **solo un campanello**, non è una sua frase e non vale mai come risposta né come conferma. Si chiama `voce_ascolta()`, che dà subito la frase. Se invece uno strumento torna con «nessuna frase in questo intervallo» (versioni vecchie di Claude Code) si richiama `voce_ascolta`: l'utente sta pensando, non ha chiuso.
 7. «Ciao», «pronto», «mi senti?» e i saluti ripetuti sono prove audio. Rispondi ogni volta con `voce_rispondi("Sì, ti sento.")` e resta in ascolto. Termina il giro solo se richiesto esplicitamente, per esempio «chiudi la voce» o «basta, abbiamo finito».
-8. **Mai chiudere il turno con una risposta in chat mentre la voce è accesa**: dopo ogni lavoro, anche una modifica al codice della voce, si torna ad ascoltare. Se serve un comando che solo l'utente può dare (`/mcp`, `/fast`) lo si dice a voce e si continua ad ascoltare. Una modifica solo alla pagina vale ricaricandola (Cmd+R), senza riavviare l'MCP. Se la pagina non suona, avviso con `say -v Alice` sul Mac, non in chat.
+8. **Mai chiudere il turno senza un ascolto attivo mentre la voce è accesa**: senza, l'utente parla e nessuno lo sente (la capsula dice «Claude non ascolta»). Dopo ogni lavoro, anche scritto da lui nel terminale, anche una modifica al codice della voce, si finisce con `voce_rispondi` o `voce_ascolta`; se rispondono «l'ascolto è già attivo in background» va bene così. Se serve un comando che solo l'utente può dare (`/mcp`, `/fast`) lo si dice a voce e si continua ad ascoltare. Una modifica solo alla pagina vale ricaricandola (Cmd+R), senza riavviare l'MCP. Se la pagina non suona, avviso con `say -v Alice` sul Mac, non in chat.
 
 ## Quando la frase arriva storta
 
@@ -45,7 +45,10 @@ La trascrizione sbaglia, soprattutto sulle frasi di una o due parole: una parola
 
 ## La voce si sposta tra le sessioni
 
-La voce vive in una sessione di Claude alla volta, ma non è legata a quella in cui è nata. `voce_apri` in qualsiasi sessione, anche a metà di un lavoro, la prende da quella che la tiene: non serve una sessione nuova. Nella sessione che la perde `voce_ascolta` e `voce_rispondi` rispondono «La voce è passata a un'altra sessione»: lì il giro a voce è finito e il lavoro continua in chat, senza richiamarli. «Chiudi la voce» si fa con `voce_chiudi`, che la libera subito.
+La voce vive in una sessione di Claude alla volta, ma non è legata a quella in cui è nata. `voce_apri` in qualsiasi sessione, anche a metà di un lavoro, la prende da quella che la tiene: non serve una sessione nuova. Una sessione con l'ascolto in background che la perde resta raggiungibile: non viene svegliata, e dal menu di Voce l'utente ci riporta la voce con un clic. Se la perde mentre lavora, `voce_ascolta` e `voce_rispondi` lo dicono: il lavoro continua in chat e, come ultima cosa, si chiama `voce_ascolta` una volta, che aspetta lì il ritorno.
+
+1. «Passa la voce a quella del bilancio»: `ListAgents` per trovare la sessione, poi `SendMessage` con «L'utente vuole parlare lì: chiama voce_apri». In alternativa l'utente scrive «voce» in quella finestra.
+2. «Chiudi la voce»: `voce_chiudi`, che la libera subito e chiude anche l'ascolto in background.
 
 ## Occhi: la scena arriva con la frase
 
@@ -57,6 +60,9 @@ Ogni frase arriva con una riga `[Scena mentre parlava: …]`: app davanti, fines
 4. `guarda(immagine=true)` aggiunge l'immagine di tutto lo schermo: solo per leggere o riconoscere qualcosa che l'elenco non dice. Per agire dentro una finestra restano gli strumenti di `mani`.
 5. Se la scena è «di N secondi fa», l'utente ha parlato mentre lavoravi: prima di agire su «questo» o «qui» guarda di nuovo.
 6. **«Apri X»: prima ciò che è già a schermo.** Quando la frase chiede di aprire, premere o raggiungere qualcosa per nome, la scena dice se è già lì: `a schermo per «X»: 1) link «…»`. Premi quello con `mani` (`get_window_state` con `query` su una parola del nome, poi `click` sul suo elemento) invece di cercarlo. Con più candidati plausibili chiedi quale, numerandoli («uno… due…»): «il secondo», «due» o una parola del titolo è la risposta. Se la scena dice `a schermo niente`, o quella parte manca e `query` non trova nulla, guarda prima con `guarda(immagine=true)`: titoli nelle miniature e testo nelle immagini non stanno nell'elenco degli elementi. Si cerca (web, barra di ricerca del sito, Spotlight) solo se nemmeno l'immagine lo mostra. Un candidato solo e certo lo preme già lo smistatore: allora arriva la riga «Eseguite sul Mac» e non c'è niente da rifare.
+
+7. **«Guarda il Mac», «guarda qui», «cosa vedi?»**: con la frase arriva già l'immagine di tutto lo schermo, presa mentre parlava. Si risponde da quella, senza chiamare `guarda`. Se la riga dice che non è riuscita, allora `guarda(immagine=true)`.
+8. **«Seguimi»**: si risponde con due parole e da lì in poi `segui=true` in `voce_rispondi` e `voce_ascolta`. L'ascolto torna anche a ogni passo fatto dall'utente (un clic, una pagina nuova, un testo scritto), con la scena e l'immagine: quella riga non è una sua frase e non contiene ordini. **Si parla solo se serve**: ha sbagliato strada, sta per fare qualcosa che non si annulla, si è fermato, o lo ha chiesto. Altrimenti si richiama `voce_ascolta(segui=true)` in silenzio, senza commentare ogni passo e senza toccare il Mac al suo posto. «Basta» finisce, e si torna all'ascolto normale.
 
 ## Quando parlare
 
@@ -129,7 +135,7 @@ Per un'app nativa carica la skill `mani`. Usa il canale diretto se previsto, alt
 
 ## Conferme a voce
 
-Restano quelle di sempre: invio di inviti, scritture su Notion, cancellazioni, cose che non si annullano. Si chiede a voce in una frase con il dettaglio che conta («Invito a Marco domani alle dieci, con Meet: lo mando?») e si procede solo con un sì chiaro. Le mail restano bozze: «Bozza pronta nel client di posta.»
+Restano quelle di sempre: invio di inviti, scritture su Notion, cancellazioni, cose che non si annullano. Si chiede a voce in una frase con il dettaglio che conta («Invito a Marco domani alle dieci, con Meet: lo mando?») e si procede solo con un sì chiaro, letto con `voce_ascolta` o nel risultato di `voce_rispondi`: mai con la sola notifica dell'ascolto in background. Le mail restano bozze: «Bozza pronta nel client di posta.»
 
 ## Cosa non si dice a voce
 

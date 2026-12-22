@@ -160,10 +160,12 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(result["content"][-1]["text"] if "rilettura" in result["structuredContent"] else None,
                              result["structuredContent"].get("rilettura"))
             return result["structuredContent"].get("rilettura", "")
-        self.assertIn("è nel campo", riletto({"type_text": {"text": "ciao mondo"}}))
-        self.assertIn("è nel campo", riletto({"click": {"x": 1, "y": 1}}, {"tool": "type_text", "args": {"text": " mondo\n"}}))
-        self.assertIn("non risulta", riletto({"type_text": {"text": "altro"}}))
+        self.assertIn("contiene il testo", riletto({"type_text": {"text": "ciao mondo"}}))
+        self.assertIn("contiene il testo", riletto({"click": {"x": 1, "y": 1}}, {"tool": "type_text", "args": {"text": "o mondo\n"}}))
+        self.assertIn("non risulta", riletto({"type_text": {"text": "un altro"}}))
         self.assertIn("non rileggibile", riletto({"type_text": {"text": "illeggibile"}}))
+        self.assertIn("non rileggibile", riletto({"type_text": {"text": "mondo"}}))        # too short to prove anything
+        self.assertIn("non rileggibile", riletto({"type_text": {"text": "un altro\n"}}))   # the new line may have sent it
         # Something already looks at the result, or a key after the text may have emptied the field.
         self.assertEqual(riletto({"type_text": {"text": "altro"}}, observe={}), "")
         self.assertEqual(riletto({"type_text": {"text": "altro"}, "expect": {"text": "x"}}), "")

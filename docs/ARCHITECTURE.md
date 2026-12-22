@@ -35,12 +35,27 @@ When a phrase asks to open, press or reach something by name (`occhi.chiesto`), 
 
 `guarda`, a tool of the Mani server, returns the current scene on demand, for orienting before acting and checking an action before reporting it, and can add a JPEG of the whole screen. The Mani bridge answers it itself (`src/hands/mani_mcp.py`), so the eyes work in any Claude session, with or without voice; the voice server only imports `eyes/occhi.py` for the `[Scena …]` line. The scene goes to the user's own Claude session only. It is not written to `data/voce_registro.jsonl`, which records the capture time alone. The router still sends Jev only the frontmost app name.
 
+Asked to look (`occhi.vuole_vedere`: *guarda lo schermo*, *cosa vedi?*), the voice server takes the picture in the same moment as the scene and returns it with the phrase. Asked to follow (`occhi.vuole_guida`: *seguimi*), it starts `eyes/segui.py`: a step is something the user did after which the screen settled on something new. Clicks, scrolls and keys are only counted, from the hardware event counters, so which key was pressed is not known and what Mani do in the background is not a step (a gesture in the foreground may be). The last twelve steps keep a line of text and the last three a picture, in memory. It stops on *basta*, when Claude listens without `segui` and no phrase is waiting to be read, when voice closes, or after three minutes in which nobody asked.
+
+## Waiting for the user
+
+A listening tool can wait for minutes, and as a plain call it kept the session busy all that time. `voice/ascolto.py` makes `voce_apri`, `voce_ascolta` and `voce_rispondi` go on as tasks (extension `io.modelcontextprotocol/tasks`): twenty seconds in the foreground, where three phrases out of four arrive, then the call returns a task and the session is idle. Claude Code asks for the task four times a second, which costs less than 1% of a core between the session and the server.
+
+- **The notification is a bell.** Claude Code tells the model that a task notification is not the user and must not be taken as an answer or as consent. The server does not argue with that: a finished wait says only that there is something to hear. The phrase stays in the queue and an ordinary `voce_ascolta` reads it, confirmations included.
+- **One wait at a time** (`Turno`). The latest call has the right to the next phrase; a parked wait keeps it while its client still asks for it, and then a second call is told that listening is already on. Escape during the foreground part cancels the wait too, so nothing is left behind to swallow a phrase.
+- **What Claude is doing** (`/coda`: `stato`, `frase`, `da`). *ascolta* when a wait is active, *lavora* when the session is busy, *muta* when it is idle with nobody listening. Busy or idle comes from the file Claude Code keeps for each session in `~/.claude/sessions`; the session name goes only to the Voce menu.
+- **Moving the voice.** The page server lives in one session at a time and `voce_apri` takes it from the one that has it. A session that loses it with a wait parked keeps waiting in silence and signs its presence in `data/sessioni`; `POST /passa/<pid>` on the current holder, used by the Voce menu, makes that session take the voice back by itself.
+
+## Dictation while speaking
+
+`ears/dettato.py` decides what is safe to show. The open audio is read again five times a second (0.13 s a pass); a new word is shown when two passes agree, a shown word changes only after three, and a sentence that has been over for a while is closed. The release reads the last half minute as a whole. Voce sends audio and position to `/detta/<id>/parziale`, `fine` or `stop` on the speech service, types the difference with `LiveText` and never types where the focused element does not take text.
+
 ## Processes and ports
 
 | What | Where | Started by |
 |---|---|---|
-| Mic page, page API (`/sessione`, `/tts`, `/tts_flusso`, `/richiesta`, `/risposta`, `/coda`), MCP server | 127.0.0.1:18770 | Claude Code (`claude mcp add voce`) |
-| Transcription and fast commands (`/stt`, `/live/...`, `/comando`, `/stato`) | 127.0.0.1:8771 | `voce_apri`, if not already running |
+| Mic page, page API (`/sessione`, `/tts`, `/tts_flusso`, `/richiesta`, `/risposta`, `/coda`), hand-over (`/cedi`, `/passa/...`), MCP server | 127.0.0.1:18770 | Claude Code (`claude mcp add voce`) |
+| Transcription and fast commands (`/stt`, `/live/...`, `/detta/...`, `/comando`, `/stato`) | 127.0.0.1:8771 | `voce_apri`, if not already running |
 | Cua Driver daemon | `~/.cua-driver/mani.sock` | `src/hands/cua-mani` |
 
 Everything binds to 127.0.0.1 only. POST requests with an `Origin` other than the page are rejected.
@@ -100,8 +115,8 @@ Earlier logs marked both ready and unfinished matches as `anticipata`. They cann
 2. Free text (a Google query, a tab keyword) enters scripts as an argument, never as code.
 3. The Safari tab holding the mic is never closed, reloaded or navigated by commands.
 4. When in doubt, the phrase goes to Claude: any router error, timeout or low confidence falls back to it.
-5. Cua Driver runs in standard mode, with no list of allowed apps or tools. The Mani bridge stops steps that cannot be undone until the user confirms, delivers in the background any foreground gesture aimed at a window that is not in front, and refuses everything while `~/.cua-driver/mani.off` exists. It also adds two things to the driver's answers: the note of an app from `skills/mani/app/<bundle id>.md` the first time the app is touched, and, when a batch ends by typing with nothing reading it back, whether the text is in the field. Direct macOS commands are governed separately by system permissions.
+5. Cua Driver runs in standard mode, with no list of allowed apps or tools. The Mani bridge stops steps that cannot be undone until the user confirms, delivers in the background any foreground gesture aimed at a window that is not in front, and refuses everything while `~/.cua-driver/mani.off` exists. It also adds two things to the driver's answers: the note of an app from `skills/mani/app/<bundle id>.md` the first time the app is touched, and, when a batch ends by typing with nothing reading it back, whether a field of that window holds the text (a few characters, or a text ended by a new line, prove nothing and are reported as such). Direct macOS commands are governed separately by system permissions.
 
 ## Data on disk
 
-`data/` (git-ignored) holds the timing log `voce_registro.jsonl` and `voce_stt.log`. The log contains recognized phrases (truncated to 300 characters): it is personal, don't publish it.
+`data/` (git-ignored) holds the timing log `voce_registro.jsonl` and `voce_stt.log`. The log contains recognized phrases (truncated to 300 characters): it is personal, don't publish it. `data/sessioni` holds one empty file, named after the process, for each Claude session waiting for the voice.

@@ -79,8 +79,9 @@ MOSTRA = {"bring_to_front", "launch_app"}
 NOTE = HERE.parents[1] / "skills/mani/app"
 RIPETI_NOTA = 1800  # seconds: a long session may have compacted the note away
 CODA_RILETTA = 40   # the end of the text is enough, and shows a field that cut it short
+CORTO = 6           # fewer characters than this are already somewhere in most windows: finding them proves nothing
 RILETTO = {
-    True: "Riletto dopo la scrittura: il testo è nel campo.",
+    True: "Riletto dopo la scrittura: un campo di quella finestra contiene il testo.",
     False: "Riletto dopo la scrittura: il testo non risulta nel campo. Guarda la finestra prima di riscriverlo, può "
            "essere finito altrove o essere stato corretto dall'app.",
     None: "Scrittura non rileggibile in questa finestra: verifica con uno screenshot prima di dirla riuscita."}
@@ -146,21 +147,26 @@ def nota_di(app):
 
 
 def rileggi(finestra, testo):
-    """Is the text in a field of that window? True, False, or None when no field can be read. The session is its own:
+    """Is the text in a field of that window? True, False, or None when no field can tell. The session is its own:
     a read made in the caller's session would void the element tokens it still holds."""
+    coda = testo.strip()[-CODA_RILETTA:]
+    if len(coda) < CORTO:
+        return None
     comando = json.loads(os.environ.get("MANI_CALL") or "null")  # tests
     if not comando:
         if os.environ.get("MANI_CHILD"):
             return None
         comando = [occhi.CUA, "call", "--socket", str(occhi.SOCK), "run_steps"]
-    controllo = {"role": "textfield", "value_contains": testo.strip()[-CODA_RILETTA:], "timeout_ms": 500}
+    controllo = {"role": "textfield", "value_contains": coda, "timeout_ms": 500}
     try:  # through stdin: arguments are visible to every process
         r = subprocess.run(comando, input=json.dumps({**finestra, "session": "rilettura", "steps": [{"expect": controllo}]}),
                            capture_output=True, text=True, timeout=3)
         esito = json.loads(r.stdout)
         if esito.get("ok") is True:
             return True
-        return False if (esito.get("steps") or [{}])[0].get("code") == "unexpected_state" else None
+        # A final new line may have sent the text: then an empty field is what it should be.
+        assente = (esito.get("steps") or [{}])[0].get("code") == "unexpected_state" and testo[-1] not in "\r\n"
+        return False if assente else None
     except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
         return None
 

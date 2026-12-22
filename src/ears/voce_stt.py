@@ -19,6 +19,7 @@ for _d in (_SRC, *(_SRC / _c for _c in ("ears", "voice", "router", "hands"))):
 import atexit, io, json, platform, uuid, queue, re, shutil, signal, subprocess, tempfile, threading, time, urllib.request, wave
 import config
 import cloud
+import dettato
 import lettura
 import note_live
 import mac_veloce
@@ -223,13 +224,45 @@ def pezzi(audio, lungo=30, cerca=3):
     return parti + [audio]
 
 
-def detta(audio) -> str:
+def detta(audio) -> "str | None":
     """Dettatura: sempre in locale con Parakeet, qualunque sia la lingua scelta per la conversazione.
-    Senza Parakeet (Mac Intel, o spento in config) trascrive il motore della frase finita."""
+    Senza Parakeet (Mac Intel, o spento in config) trascrive il motore della frase finita.
+    None se nessuna lettura è riuscita. Un pezzo mancante si vede: al suo posto c'è […]."""
     if modello is None:
         return trascrivi_frase(audio, True)
-    testo = " ".join(filter(None, (trascrivi(parte) for parte in pezzi(audio))))
+    letti = [leggi(parte).get("testo") for parte in pezzi(audio)]
+    if all(t is None for t in letti):
+        return None
+    testo = " ".join("[…]" if t is None else t for t in letti if t != "")
     return "" if lettura.riempitivo(testo) else rifinisci(testo)
+
+
+dettati = {}  # dettature in corso: audio e testo stanno solo qui, fino al rilascio del tasto
+
+
+def dettatura(ident: str, azione: str, da: int, campioni: bytes) -> "str | None":
+    """Dettatura mentre si parla (ears/dettato.py): l'app manda solo l'audio nuovo e riceve il testo da mostrare.
+    None: qui il filo è perso (servizio riavviato, Parakeet assente, ultima lettura non riuscita). L'app manda tutto
+    a /detta al rilascio."""
+    if azione == "stop":
+        dettati.pop(ident, None)
+        return ""
+    if modello is None:
+        return None
+    if da == 0 and ident not in dettati:
+        for vecchia in list(dettati)[:-1]:
+            dettati.pop(vecchia, None)
+        dettati[ident] = dettato.Dettato(trascrivi_parole)
+    d = dettati.get(ident)
+    if d is None or len(d.audio) != da:
+        return None
+    d.aggiungi(campioni)
+    if azione == "fine":
+        dettati.pop(ident, None)
+    testo = d.fine() if azione == "fine" else d.passo()
+    if azione == "fine":
+        registra("dettatura_viva", f"{len(d.audio) / dettato.HZ:.1f}s audio, {d.passi} letture")
+    return None if testo is None else "" if lettura.riempitivo(testo) else rifinisci(testo)
 
 
 def dal_cloud(audio, fissa=None) -> "str | None":
@@ -289,11 +322,20 @@ def registra(evento: str, testo: str = ""):
 lavori: "queue.Queue" = None  # MLX lega i suoi stream al thread: carica e trascrive sempre lo stesso thread
 
 
-def trascrivi(audio: np.ndarray) -> str:
+def leggi(audio) -> dict:
     fatto, esito = threading.Event(), {}
     lavori.put((audio, fatto, esito))
     fatto.wait(30)
-    return esito.get("testo", "")
+    return esito
+
+
+def trascrivi(audio: np.ndarray) -> str:
+    return leggi(audio).get("testo", "")
+
+
+def trascrivi_parole(audio) -> "list | None":
+    """Le parole con l'inizio e la fine di ciascuna, in secondi. None se la lettura non è riuscita."""
+    return leggi(np.frombuffer(audio, dtype=np.float32)).get("parole")
 
 
 class Gestore(BaseHTTPRequestHandler):
@@ -380,14 +422,24 @@ class Gestore(BaseHTTPRequestHandler):
             self._json(esito)
             return
         # /prova: trascrive senza passare la frase a Claude. /detta: dettatura, solo Parakeet, per scrivere dove sta il cursore.
-        if not live and self.path not in ("/stt", "/prova", "/detta"):
+        # /detta/<id>/parziale|fine/<campioni già mandati>: la stessa, scritta mentre si parla.
+        viva = re.fullmatch(r"/detta/([0-9a-f]{32})/(parziale|fine|stop)/(\d{1,8})", self.path)
+        if not live and not viva and self.path not in ("/stt", "/prova", "/detta"):
             self.send_error(404)
             return
         n = int(self.headers.get("Content-Length") or 0)
         if n < 0 or n % 4 or n > 16000 * 4 * 300:
             self.send_error(400)
             return
-        audio = np.frombuffer(self.rfile.read(n), dtype=np.float32)
+        corpo = self.rfile.read(n)
+        if viva:
+            testo = dettatura(viva[1], viva[2], int(viva[3]), corpo)
+            self._json({} if testo is None else {"testo": testo}, 409 if testo is None else 200)
+            return
+        audio = np.frombuffer(corpo, dtype=np.float32)
+        if self.path == "/detta" and not pronto():
+            self._json({}, 503)  # «non ancora» non è «non ha detto niente»: l'app ha già scritto delle parole
+            return
         if not pronto() or len(audio) < 16000 * 0.25:
             self._json({"testo": ""})
             return
@@ -395,8 +447,8 @@ class Gestore(BaseHTTPRequestHandler):
         if self.path == "/detta":
             # Il testo dettato non entra nel registro: solo quanto è durato e quanto ci è voluto.
             testo = detta(audio)
-            registra("dettatura", f"{time.time() - t:.2f}s {len(audio) / 16000:.1f}s audio")
-            self._json({"testo": testo})
+            registra("dettatura", f"{time.time() - t:.2f}s {len(audio) / 16000:.1f}s audio" + (" ko" if testo is None else ""))
+            self._json({} if testo is None else {"testo": testo}, 503 if testo is None else 200)
             return
         testo = trascrivi_frase(audio, not live or live[2] == "fine")
         if live:
@@ -461,7 +513,9 @@ def lavoratore():
         audio, fatto, esito = lavori.get()
         try:
             mel = get_logmel(mx.array(audio, dtype=mx.float32), modello.preprocessor_config)
-            esito["testo"] = modello.generate(mel)[0].text.strip()
+            letto = modello.generate(mel)[0]
+            esito["parole"] = dettato.parole_di(letto)
+            esito["testo"] = letto.text.strip()
         except Exception as ex:
             registra("stt_ko", str(ex))
         fatto.set()
@@ -474,6 +528,9 @@ def carica():
     from parakeet_mlx import from_pretrained
     from parakeet_mlx.audio import get_logmel
     t = time.time()
+    # MLX tiene da parte la memoria di ogni lunghezza mai letta: con la dettatura dal vivo, cinque letture al secondo
+    # tutte diverse, arrivava a 5 GB in dieci secondi. Con il limite la velocità è la stessa (misurato il 22/12/2026).
+    mx.set_cache_limit(256 * 2 ** 20)
     m = from_pretrained("mlx-community/parakeet-tdt-0.6b-v3")
     silenzio = np.zeros(16000, dtype=np.float32)
     mel = get_logmel(mx.array(silenzio, dtype=mx.float32), m.preprocessor_config)

@@ -44,7 +44,7 @@ def coda():
     try:
         conn.request("GET", "/coda")
         r = conn.getresponse()
-        return json.loads(r.read(1024)) if r.status == 200 else {}
+        return json.loads(r.read(16384)) if r.status == 200 else {}
     finally:
         conn.close()
 

@@ -174,3 +174,69 @@ precondition(room.speaking)
 room.reset()
 precondition(!room.speaking && room.level == 0)
 print("OK: push to talk, two taps back to always listening, shortcuts ignored, silence not sent")
+
+// Dictation written while it is spoken: a small field that types and erases as a real one does.
+struct Field {
+    var text = ""
+    var live = LiveText()
+    mutating func show(_ whole: String) {
+        let (erase, type) = live.step(to: whole)
+        precondition(erase <= live.typed.count)                       // never more than what dictation wrote
+        text.removeLast(erase)
+        text += LiveText.chunks(type).map { String(decoding: $0, as: UTF16.self) }.joined()
+        live.wrote(live.wanted(whole))
+    }
+}
+var field = Field(text: "Prima. ")
+for words in ["", "Allora", "Allora, vorrei", "Allora, vorrei che", "Allora vorrei che", "Allora vorrei che questa è"] { field.show(words) }
+precondition(field.text == "Prima. Allora vorrei che questa è")
+precondition(field.live.step(to: "Allora vorrei che questa è") == (0, ""))
+precondition(field.live.step(to: "Allora vorrei che questa era").erase == 1)
+field.show("Allora, vorrei che questa è. ")                               // the release: punctuation and the closing space
+precondition(field.text == "Prima. Allora, vorrei che questa è. ")
+field.show("")                                                            // Escape, or nothing but a filler
+precondition(field.text == "Prima. ")
+// Two taps leave dictation open: the user clicks in another field, then types there. What was written stays.
+field = Field()
+field.show("Uno due")
+field.live.move(space: false)
+var other = Field(text: "Altro: ", live: field.live)
+other.show("Uno due tre")
+precondition(other.text == "Altro: tre")
+other.text += " (nota)"
+other.live.move(space: true)
+other.show("Uno due tre quattro")
+precondition(other.text == "Altro: tre (nota) quattro")
+precondition(other.live.step(to: "Uno due tre quattro") == (0, ""))
+other.show("Uno due tre quattro cinque. ")
+precondition(other.text == "Altro: tre (nota) quattro cinque. ")
+// The field corrected a word by itself: nothing is erased, only the missing words are added.
+var kept = LiveText()
+kept.wrote("Vorrei una bozza")
+precondition(kept.more(of: "Vorrei, una bozza nuova. ") == " nuova. " && kept.more(of: "Vorrei una bozza") == "")
+precondition(kept.more(of: "Vorrei una bozza. ") == " " && LiveText().more(of: "Ciao") == "Ciao" && LiveText().more(of: "") == "")
+precondition(kept.says("Vorrei, una bozza. ") && !kept.says("Vorrei una pozza") && !kept.says("Vorrei una bozza nuova"))
+// After a click the next word is not glued to what stands before the cursor.
+precondition("a.)è».!".allSatisfy(LiveText.needsSpace) && !" \n\u{a0}(«“".contains(where: LiveText.needsSpace))
+precondition(LiveText.same("l’altro “ieri”", "l'altro \"ieri\"") && !LiveText.same("tempo", "campo"))
+// Twenty units an event, never half a character.
+let long = LiveText.chunks("Perché l’età è così, e poi finisce 👩‍⚕️👩‍⚕️👩‍⚕️👩‍⚕️👩‍⚕️ qui")
+precondition(long.allSatisfy { $0.count <= 20 } && long.map { String(decoding: $0, as: UTF16.self) }.joined().hasSuffix("👩‍⚕️ qui"))
+precondition(LiveText.chunks("").isEmpty)
+// Letters go only where text is written.
+precondition(LiveText.editable(role: "AXTextArea", subrole: "", writable: false, ancestor: false))        // Terminal, too
+precondition(LiveText.editable(role: "AXGroup", subrole: "", writable: false, ancestor: true))            // a rich web editor
+precondition(!LiveText.editable(role: "AXGroup", subrole: "", writable: false, ancestor: false))          // a page: letters are shortcuts
+precondition(!LiveText.editable(role: "AXTextField", subrole: "AXSecureTextField", writable: true, ancestor: false))
+print("OK: live dictation: corrections, cursor moved, field that corrects itself, no typing outside a text field")
+
+// What Claude is doing, on the capsule and in the menu.
+precondition(Session(nil) == Session() && Session(["in_attesa": 0]).caption == nil)                     // a server from before
+var told = Session(["stato": "lavora", "sessione": "Un lavoro", "frase": "apri  la\nmail", "da": 40, "sessioni": [["pid": 7, "nome": "Altra"], ["nome": "?"]]])
+precondition(told.caption == "Claude lavora" && told.detail == "Lavora da 40 s: «apri la mail»" && told.others == [.init(pid: 7, name: "Altra")])
+told.seconds = 2; told.phrase = ""
+precondition(told.detail == "Lavora")
+precondition(Session(["stato": "ascolta", "da": 90]).caption == nil && Session(["stato": "muta"]).caption == "Claude non ascolta")
+precondition(Session(["stato": "ascolta", "segue": true]).caption == "Ti seguo")
+precondition(Session.time(89) == "89 s" && Session.time(100) == "2 min" && Session.short("una frase molto lunga", 10) == "una frase…")
+print("OK: what Claude is doing, and where the voice can go")
